@@ -257,7 +257,7 @@ public class ShadowInstrumentation {
     if (WindowConfigurations.isInSplitScreen(launchingActivity)) {
       topOrLeft = !WindowConfigurations.isInTopOrLeftOfSplitScreen(launchingActivity);
     } else if (RuntimeEnvironment.getApiLevel() >= S_V2
-        && WindowConfigurations.getWindowBounds(configuration) == null) {
+        && !WindowConfigurations.isInMultiWindowMode(configuration)) {
       ShadowActivity shadowLaunchingActivity = Shadow.extract(launchingActivity);
       if (shadowLaunchingActivity.getController() == null) {
         return;
