@@ -16,6 +16,8 @@ import android.hardware.display.DisplayManagerGlobal;
 import android.os.Build.VERSION_CODES;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.Rational;
+import android.util.TypedValue;
 import android.view.Display;
 import android.view.DisplayInfo;
 import java.util.HashMap;
@@ -23,6 +25,8 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -40,6 +44,13 @@ public final class WindowConfigurations {
 
   /** The smallest width of a large screen, as the window manager defines it. */
   private static final int LARGE_SCREEN_SMALLEST_WIDTH_DP = 600;
+
+  // How the system sizes and places a picture-in-picture window, as its resources configure.
+  private static final float PICTURE_IN_PICTURE_SIZE_PERCENT = 0.23f;
+  private static final int PICTURE_IN_PICTURE_MIN_SIZE_DP = 108;
+  private static final int PICTURE_IN_PICTURE_EDGE_INSET_DP = 16;
+
+  private static final float PICTURE_IN_PICTURE_DEFAULT_ASPECT_RATIO = 16f / 9;
 
   private static final Map<Integer, Float> splitScreenDividerPositions = new HashMap<>();
   private static final Map<Activity, Boolean> splitScreenActivities = new WeakHashMap<>();
@@ -391,6 +402,74 @@ public final class WindowConfigurations {
   }
 
   /**
+   * Returns how the configuration of an activity in picture-in-picture mode on the given display
+   * differs from the global configuration: its pinned window has the size the system gives a window
+   * with the given aspect ratio, or with the default one if it is null, in the bottom right corner
+   * of the display. Returns null for a display that does not exist, and before P.
+   */
+  @Nullable
+  public static Configuration getPictureInPictureOverrideConfiguration(
+      int displayId, @Nullable Rational requestedAspectRatio) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return null;
+    }
+    float aspectRatio =
+        requestedAspectRatio != null
+                && !requestedAspectRatio.isNaN()
+                && !requestedAspectRatio.isInfinite()
+                && requestedAspectRatio.floatValue() > 0
+            ? requestedAspectRatio.floatValue()
+            : PICTURE_IN_PICTURE_DEFAULT_ASPECT_RATIO;
+    float density = displayInfo.logicalDensityDpi / (float) DisplayMetrics.DENSITY_DEFAULT;
+    int width = displayInfo.logicalWidth;
+    int height = displayInfo.logicalHeight;
+    // As the system's PipBoundsAlgorithm does, the shorter edge is a fraction of the display's.
+    int minSize =
+        (int)
+            Math.max(
+                PICTURE_IN_PICTURE_MIN_SIZE_DP * density,
+                Math.min(width, height) * PICTURE_IN_PICTURE_SIZE_PERCENT);
+    int pipWidth = aspectRatio <= 1 ? minSize : Math.round(minSize * aspectRatio);
+    int pipHeight = aspectRatio <= 1 ? Math.round(minSize / aspectRatio) : minSize;
+    int edgeInset = Math.round(PICTURE_IN_PICTURE_EDGE_INSET_DP * density);
+    int right = width - edgeInset;
+    int bottom = height - edgeInset;
+    return getWindowOverrideConfiguration(
+        displayId,
+        new Rect(right - pipWidth, bottom - pipHeight, right, bottom),
+        WindowConfiguration.WINDOWING_MODE_PINNED);
+  }
+
+  /**
+   * Validates that a picture-in-picture aspect ratio falls within the system's allowed range, as
+   * {@code ActivityClientController#ensureValidPictureInPictureActivityParams} does.
+   */
+  public static void validatePictureInPictureAspectRatio(@Nullable Rational aspectRatio) {
+    if (aspectRatio == null) {
+      return;
+    }
+    float minAspectRatio = getFloatResource("config_pictureInPictureMinAspectRatio", 0.41841004f);
+    float maxAspectRatio = getFloatResource("config_pictureInPictureMaxAspectRatio", 2.39f);
+    if (aspectRatio.isNaN()
+        || aspectRatio.isInfinite()
+        || aspectRatio.floatValue() < minAspectRatio
+        || aspectRatio.floatValue() > maxAspectRatio) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Aspect ratio is too extreme (must be between %f and %f).",
+              minAspectRatio, maxAspectRatio));
+    }
+  }
+
+  /** Returns whether an activity with the given configuration is in picture-in-picture mode. */
+  public static boolean isInPictureInPictureMode(Configuration configuration) {
+    return RuntimeEnvironment.getApiLevel() >= VERSION_CODES.P
+        && configuration.windowConfiguration.getWindowingMode()
+            == WindowConfiguration.WINDOWING_MODE_PINNED;
+  }
+
+  /**
    * Returns how the configuration of an activity in the system's split screen differs from the
    * global configuration. As the system does, the display is split along its longer side by a
    * divider, and the activity is in its top or left half, or in its bottom or right half. Returns
@@ -440,9 +519,9 @@ public final class WindowConfigurations {
 
   /**
    * Returns how the configuration of the activity differs from the global configuration if it keeps
-   * its window: split screen keeps its half of the display, freeform and other multi-window modes
-   * keep their bounds, and a letterbox is recomputed for the display. Returns null if its window
-   * fills the display.
+   * its window: freeform and other multi-window modes keep their bounds, and split screen, a pinned
+   * window and a letterbox are recomputed for the display. Returns null if its window fills the
+   * display.
    */
   @Nullable
   public static Configuration getCurrentWindowOverrideConfiguration(Activity activity) {
@@ -455,6 +534,16 @@ public final class WindowConfigurations {
     int windowingMode = windowConfiguration.getWindowingMode();
     if (isInSplitScreen(activity)) {
       return getSplitScreenOverrideConfiguration(displayId, isInTopOrLeftOfSplitScreen(activity));
+    }
+    if (isInPictureInPictureMode(activityConfiguration)) {
+      Object params = Shadow.<ShadowActivity>extract(activity).getPictureInPictureParams();
+      Rational aspectRatio =
+          params != null ? ReflectionHelpers.getField(params, "mAspectRatio") : null;
+      if (aspectRatio == null) {
+        Rect bounds = windowConfiguration.getBounds();
+        aspectRatio = new Rational(bounds.width(), bounds.height());
+      }
+      return getPictureInPictureOverrideConfiguration(displayId, aspectRatio);
     }
     if (windowingMode != WindowConfiguration.WINDOWING_MODE_UNDEFINED
         && windowingMode != WindowConfiguration.WINDOWING_MODE_FULLSCREEN) {
@@ -483,7 +572,7 @@ public final class WindowConfigurations {
 
   /**
    * Returns whether an activity with the given configuration is in multi-window mode: in a freeform
-   * window, split screen, or another multi-window mode.
+   * window, split screen, picture-in-picture, or another multi-window mode.
    */
   public static boolean isInMultiWindowMode(Configuration configuration) {
     if (RuntimeEnvironment.getApiLevel() < VERSION_CODES.P) {
@@ -745,7 +834,12 @@ public final class WindowConfigurations {
   private static float getFloatResource(String name, float defaultValue) {
     Resources resources = Resources.getSystem();
     int id = resources.getIdentifier(name, "dimen", "android");
-    return id != 0 ? resources.getFloat(id) : defaultValue;
+    if (id == 0) {
+      return defaultValue;
+    }
+    TypedValue outValue = new TypedValue();
+    resources.getValue(id, outValue, /* resolveRefs= */ true);
+    return outValue.type == TypedValue.TYPE_FLOAT ? outValue.getFloat() : defaultValue;
   }
 
   private static Configuration withOverride(

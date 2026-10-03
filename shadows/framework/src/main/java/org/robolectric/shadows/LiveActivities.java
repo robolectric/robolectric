@@ -6,6 +6,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
 import java.util.ArrayList;
 import java.util.List;
+import javax.annotation.Nullable;
 
 /** Finds the activities that haven't been destroyed. */
 final class LiveActivities {
@@ -27,5 +28,15 @@ final class LiveActivities {
       // There is no lifecycle monitor, or this isn't the main thread.
     }
     return activities;
+  }
+
+  /** Returns the lifecycle stage of the activity, or null if it isn't tracked. */
+  @Nullable
+  static Stage getStage(Activity activity) {
+    try {
+      return ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity);
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      return null;
+    }
   }
 }

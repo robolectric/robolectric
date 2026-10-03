@@ -2469,6 +2469,168 @@ public class ShadowActivityTest {
 
   @Test
   @Config(minSdk = O)
+  public void enterPictureInPictureMode_withNullParams_throwsIllegalArgumentException() {
+    Activity activity = Robolectric.setupActivity(Activity.class);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> activity.enterPictureInPictureMode((PictureInPictureParams) null));
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void enterPictureInPictureMode_putsTheActivityInAPinnedWindow() {
+    ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup();
+
+    controller.get().enterPictureInPictureMode();
+    shadowOf(getMainLooper()).idle();
+
+    Activity activity = controller.get();
+    Configuration configuration = activity.getResources().getConfiguration();
+    assertThat(configuration.windowConfiguration.getWindowingMode())
+        .isEqualTo(WindowConfiguration.WINDOWING_MODE_PINNED);
+    assertThat(configuration.windowConfiguration.getBounds())
+        .isEqualTo(new Rect(937, 600, 1264, 784));
+    assertThat(activity.isInPictureInPictureMode()).isTrue();
+    assertThat(activity.isInMultiWindowMode()).isTrue();
+    assertThat(activity.isResumed()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void enterPictureInPictureMode_withAnAspectRatio_sizesTheWindowForIt() {
+    ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup();
+
+    controller
+        .get()
+        .enterPictureInPictureMode(
+            new PictureInPictureParams.Builder().setAspectRatio(new Rational(1, 1)).build());
+    shadowOf(getMainLooper()).idle();
+
+    Rect bounds =
+        controller.get().getResources().getConfiguration().windowConfiguration.getBounds();
+    assertThat(bounds.width()).isEqualTo(184);
+    assertThat(bounds.height()).isEqualTo(184);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void enterPictureInPictureMode_whenTheActivityHandlesIt_reportsEnteringAndLeaving() {
+    handleWindowChanges(PictureInPictureActivity.class);
+    ActivityController<PictureInPictureActivity> controller =
+        buildActivityInWindow(PictureInPictureActivity.class, new Rect(0, 0, 640, 800)).setup();
+    PictureInPictureActivity activity = controller.get();
+    shadowOf(activity).setWindowBounds(null);
+    activity.events.clear();
+
+    activity.enterPictureInPictureMode();
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(controller.get()).isSameInstanceAs(activity);
+    assertThat(activity.events)
+        .containsExactly(
+            "onPictureInPictureModeChanged true",
+            "onMultiWindowModeChanged true",
+            "onConfigurationChanged w327dp",
+            "onPause")
+        .inOrder();
+
+    activity.events.clear();
+    shadowOf(activity).setWindowBounds(null);
+
+    assertThat(activity.isInPictureInPictureMode()).isFalse();
+    assertThat(activity.events)
+        .containsExactly(
+            "onPictureInPictureModeChanged false",
+            "onMultiWindowModeChanged false",
+            "onConfigurationChanged w1280dp",
+            "onResume")
+        .inOrder();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void enterPictureInPictureMode_noArg_usesPreviouslySetParamsAndClearsFocus() {
+    ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup();
+    controller
+        .get()
+        .setPictureInPictureParams(
+            new PictureInPictureParams.Builder().setAspectRatio(new Rational(1, 1)).build());
+
+    controller.get().enterPictureInPictureMode();
+    shadowOf(getMainLooper()).idle();
+
+    Activity activity = controller.get();
+    Rect bounds = activity.getResources().getConfiguration().windowConfiguration.getBounds();
+    assertThat(bounds.width()).isEqualTo(184);
+    assertThat(bounds.height()).isEqualTo(184);
+    assertThat(activity.hasWindowFocus()).isFalse();
+
+    shadowOf(activity).setWindowBounds(null);
+    shadowOf(getMainLooper()).idle();
+    assertThat(controller.get().hasWindowFocus()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void enterPictureInPictureMode_withExtremeAspectRatio_throwsIllegalArgumentException() {
+    Activity activity = Robolectric.setupActivity(Activity.class);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            activity.enterPictureInPictureMode(
+                new PictureInPictureParams.Builder().setAspectRatio(new Rational(10, 1)).build()));
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void enterPictureInPictureMode_whenNotResumed_throwsIllegalStateException() {
+    ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create();
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            controller
+                .get()
+                .enterPictureInPictureMode(new PictureInPictureParams.Builder().build()));
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void enterPictureInPictureMode_whenFeatureDisabled_returnsFalse() {
+    shadowOf(getApplication().getPackageManager())
+        .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, false);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+
+    assertThat(activity.enterPictureInPictureMode(new PictureInPictureParams.Builder().build()))
+        .isFalse();
+    assertThat(activity.isInPictureInPictureMode()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void setPictureInPictureParams_whileInPictureInPicture_resizesPinnedWindow() {
+    handleWindowChanges(PictureInPictureActivity.class);
+    ActivityController<PictureInPictureActivity> controller =
+        buildActivityInWindow(PictureInPictureActivity.class, new Rect(0, 0, 640, 800)).setup();
+    PictureInPictureActivity activity = controller.get();
+    shadowOf(activity).setWindowBounds(null);
+    activity.enterPictureInPictureMode(
+        new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+    shadowOf(getMainLooper()).idle();
+
+    activity.setPictureInPictureParams(
+        new PictureInPictureParams.Builder().setAspectRatio(new Rational(1, 1)).build());
+    shadowOf(getMainLooper()).idle();
+
+    Rect bounds = activity.getResources().getConfiguration().windowConfiguration.getBounds();
+    assertThat(bounds.width()).isEqualTo(184);
+    assertThat(bounds.height()).isEqualTo(184);
+  }
+
+  @Test
+  @Config(minSdk = O)
   public void buildActivity_optionBundleWithInvalidNonDefaultDisplaySet_launchesOnDefaultDisplay() {
     try (ActivityController<Activity> controller =
         Robolectric.buildActivity(
@@ -2870,6 +3032,29 @@ public class ShadowActivityTest {
         InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command);
     try (InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(output)) {
       return new String(ByteStreams.toByteArray(inputStream), UTF_8);
+    }
+  }
+
+  /** Records entering and leaving picture-in-picture mode too. */
+  public static class PictureInPictureActivity extends WindowAwareActivity {
+    @Override
+    public void onPictureInPictureModeChanged(
+        boolean isInPictureInPictureMode, Configuration newConfig) {
+      super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+      assertThat(isInPictureInPictureMode()).isEqualTo(isInPictureInPictureMode);
+      events.add("onPictureInPictureModeChanged " + isInPictureInPictureMode);
+    }
+
+    @Override
+    protected void onPause() {
+      super.onPause();
+      events.add("onPause");
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      events.add("onResume");
     }
   }
 

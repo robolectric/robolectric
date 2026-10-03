@@ -53,6 +53,7 @@ import android.os.Parcel;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
 import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.util.SparseArray;
 import android.view.Display;
 import android.view.DisplayInfo;
@@ -62,6 +63,7 @@ import android.view.MenuInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import androidx.test.runner.lifecycle.Stage;
 import com.android.internal.app.IVoiceInteractor;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -311,6 +313,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       Configuration activityConfig = activityContext.getResources().getConfiguration();
       if (WindowConfigurations.isInMultiWindowMode(activityConfig)) {
         inMultiWindowMode = true;
+      }
+      if (WindowConfigurations.isInPictureInPictureMode(activityConfig)) {
+        isInPictureInPictureMode = true;
       }
     }
 
@@ -1094,6 +1099,11 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     inMultiWindowMode = value;
   }
 
+  /** Changes state of {@link #isInPictureInPictureMode} method. */
+  public void setInPictureInPictureMode(boolean value) {
+    isInPictureInPictureMode = value;
+  }
+
   /**
    * Puts the activity in a freeform window with the given bounds on its display, as when the user
    * moves or resizes it, or makes its window fill the display if the bounds are null.
@@ -1194,7 +1204,33 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       configuration.windowConfiguration.setWindowingMode(
           WindowConfiguration.WINDOWING_MODE_FULLSCREEN);
     }
+    boolean wasInPictureInPictureMode =
+        WindowConfigurations.isInPictureInPictureMode(
+            realActivity.getResources().getConfiguration());
     controller.configurationChange(configuration, displayMetrics);
+    Activity activity = (Activity) controller.get();
+    boolean isInPictureInPictureMode = WindowConfigurations.isInPictureInPictureMode(configuration);
+    Shadow.<ShadowActivity>extract(activity).isInPictureInPictureMode = isInPictureInPictureMode;
+    // As on a device, an activity is paused in picture-in-picture mode, and resumed when it leaves.
+    if (isInPictureInPictureMode && activity.isResumed()) {
+      controller.topActivityResumed(false);
+      if (hasAttachedWindow(activity)) {
+        controller.windowFocusChanged(false);
+      }
+      controller.pause();
+    } else if (wasInPictureInPictureMode && !isInPictureInPictureMode) {
+      if (!activity.isResumed()) {
+        controller.resume();
+      }
+      controller.topActivityResumed(true);
+      if (hasAttachedWindow(activity)) {
+        controller.windowFocusChanged(true);
+      }
+    }
+  }
+
+  private static boolean hasAttachedWindow(Activity activity) {
+    return reflector(ActivityReflector.class, activity).getWindowAdded();
   }
 
   private int getDisplayId() {
@@ -1213,23 +1249,107 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
 
   @Implementation
   protected void enterPictureInPictureMode() {
-    isInPictureInPictureMode = true;
+    if (!deviceAllowsPictureInPictureMode()) {
+      return;
+    }
+    ensureCanEnterPictureInPicture();
+    Rational aspectRatio =
+        pictureInPictureParams != null
+            ? ReflectionHelpers.getField(pictureInPictureParams, "mAspectRatio")
+            : null;
+    enterPictureInPictureMode(aspectRatio);
   }
 
   @Implementation(minSdk = O)
   protected boolean enterPictureInPictureMode(PictureInPictureParams params) {
+    if (!deviceAllowsPictureInPictureMode()) {
+      return false;
+    }
+    if (params == null) {
+      throw new IllegalArgumentException("Expected non-null picture-in-picture params");
+    }
+    ensureCanEnterPictureInPicture();
+    WindowConfigurations.validatePictureInPictureAspectRatio(
+        ReflectionHelpers.getField(params, "mAspectRatio"));
     recordPictureInPictureParams(params);
-    isInPictureInPictureMode = true;
+    enterPictureInPictureMode(
+        (Rational) ReflectionHelpers.getField(pictureInPictureParams, "mAspectRatio"));
     return true;
+  }
+
+  private static boolean deviceAllowsPictureInPictureMode() {
+    return !Boolean.FALSE.equals(
+        ShadowPackageManager.systemFeatureList.get(PackageManager.FEATURE_PICTURE_IN_PICTURE));
+  }
+
+  private void ensureCanEnterPictureInPicture() {
+    Stage stage = LiveActivities.getStage(realActivity);
+    if (realActivity.isDestroyed()
+        || (stage != null && stage != Stage.RESUMED && stage != Stage.PAUSED)) {
+      throw new IllegalStateException("Activity must be resumed to enter picture-in-picture");
+    }
+  }
+
+  /**
+   * Puts the activity in picture-in-picture mode. As the window manager does, once the activity's
+   * current work is done it gets a pinned window, receives {@link
+   * Activity#onPictureInPictureModeChanged} and is paused. {@link #setWindowBounds} with null
+   * bounds makes its window fill the display again, as when the user expands it.
+   */
+  private void enterPictureInPictureMode(@Nullable Rational aspectRatio) {
+    isInPictureInPictureMode = true;
+    if (controller != null
+        && RuntimeEnvironment.getApiLevel() >= P
+        && ShadowLooper.looperMode() != LooperMode.Mode.LEGACY) {
+      new Handler(Looper.getMainLooper())
+          .post(() -> {
+            if (isInPictureInPictureMode
+                && controller.get() == realActivity
+                && !realActivity.isFinishing()
+                && !realActivity.isDestroyed()) {
+              changeWindow(
+                  WindowConfigurations.getPictureInPictureOverrideConfiguration(
+                      getDisplayId(), aspectRatio));
+            }
+          });
+    }
   }
 
   /**
    * Records the params, which the framework passes to the system server, so a test can read them
-   * back with {@link #getPictureInPictureParams()}.
+   * back with {@link #getPictureInPictureParams()}. If the activity is already in
+   * picture-in-picture mode and the aspect ratio changed, resizes its pinned window.
    */
   @Filter(order = Order.AFTER, minSdk = O)
   protected void setPictureInPictureParams(PictureInPictureParams params) {
+    if (!deviceAllowsPictureInPictureMode()) {
+      return;
+    }
+    if (params == null) {
+      throw new IllegalArgumentException("Expected non-null picture-in-picture params");
+    }
+    Rational requestedAspectRatio = ReflectionHelpers.getField(params, "mAspectRatio");
+    WindowConfigurations.validatePictureInPictureAspectRatio(requestedAspectRatio);
     recordPictureInPictureParams(params);
+    if (requestedAspectRatio != null
+        && controller != null
+        && RuntimeEnvironment.getApiLevel() >= P
+        && ShadowLooper.looperMode() != LooperMode.Mode.LEGACY
+        && WindowConfigurations.isInPictureInPictureMode(
+            realActivity.getResources().getConfiguration())) {
+      new Handler(Looper.getMainLooper())
+          .post(() -> {
+            if (controller.get() == realActivity
+                && !realActivity.isFinishing()
+                && !realActivity.isDestroyed()
+                && WindowConfigurations.isInPictureInPictureMode(
+                    realActivity.getResources().getConfiguration())) {
+              changeWindow(
+                  WindowConfigurations.getPictureInPictureOverrideConfiguration(
+                      getDisplayId(), requestedAspectRatio));
+            }
+          });
+    }
   }
 
   /** Merges the params into the activity's, as the system server does. */
