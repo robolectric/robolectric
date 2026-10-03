@@ -31,11 +31,14 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManagerGlobal;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.DisplayInfo;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyEvent;
@@ -56,7 +59,9 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
@@ -68,6 +73,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.internal.WindowConfigurations;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -81,6 +87,10 @@ public class ShadowUiAutomation {
       IS_FOCUSABLE.and(hasLayoutFlag(FLAG_NOT_TOUCH_MODAL).negate());
   private static final Predicate<Root> WATCH_TOUCH_OUTSIDE =
       IS_TOUCH_MODAL.negate().and(hasLayoutFlag(FLAG_WATCH_OUTSIDE_TOUCH));
+  // The sizes and densities displays had before a shell command overrode them.
+  private static final Map<Integer, Point> initialDisplaySizes = new HashMap<>();
+  private static final Map<Integer, Integer> initialDisplayDensities = new HashMap<>();
+
   private static final Predicate<Root> IS_VISIBLE = ShadowUiAutomation::isVisible;
   private static final Predicate<Root> IS_SHOWN = ShadowUiAutomation::isShown;
 
@@ -170,9 +180,17 @@ public class ShadowUiAutomation {
   /**
    * Runs a shell command, as {@code adb shell} would on a device, and returns its output.
    *
-   * <p>Robolectric runs these window manager commands: {@code wm set-ignore-orientation-request [-d
-   * DISPLAY_ID] true|false} and {@code wm get-ignore-orientation-request [-d DISPLAY_ID]}. Other
-   * commands output nothing.
+   * <p>Robolectric runs these window manager commands, which take the display they apply to with
+   * {@code -d DISPLAY_ID}:
+   *
+   * <ul>
+   *   <li>{@code wm size [reset|WxH|WdpxHdp]}
+   *   <li>{@code wm density [reset|DENSITY]}
+   *   <li>{@code wm set-ignore-orientation-request true|false}
+   *   <li>{@code wm get-ignore-orientation-request}
+   * </ul>
+   *
+   * <p>Other commands output nothing.
    */
   @Implementation
   protected ParcelFileDescriptor executeShellCommand(String command) {
@@ -195,13 +213,22 @@ public class ShadowUiAutomation {
       return "";
     }
     String windowManagerCommand = args.get(1);
-    args = args.subList(2, args.size());
+    args = new ArrayList<>(args.subList(2, args.size()));
     int displayId = Display.DEFAULT_DISPLAY;
-    if (args.size() >= 2 && args.get(0).equals("-d")) {
-      displayId = Integer.parseInt(args.get(1));
-      args = args.subList(2, args.size());
+    int displayOption = args.indexOf("-d");
+    if (displayOption >= 0 && displayOption + 1 < args.size()) {
+      try {
+        displayId = Integer.parseInt(args.get(displayOption + 1));
+      } catch (NumberFormatException e) {
+        return "Error: bad number " + e + "\n";
+      }
+      args.subList(displayOption, displayOption + 2).clear();
     }
     switch (windowManagerCommand) {
+      case "size":
+        return runDisplaySize(displayId, args.isEmpty() ? null : args.get(0));
+      case "density":
+        return runDisplayDensity(displayId, args.isEmpty() ? null : args.get(0));
       case "set-ignore-orientation-request":
         if (args.isEmpty()) {
           return "Error: expecting true, 1, false, 0, but we get null\n";
@@ -231,6 +258,179 @@ public class ShadowUiAutomation {
       default:
         return "";
     }
+  }
+
+  private static String runDisplaySize(int displayId, @Nullable String size) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return "";
+    }
+    int rotation = displayInfo.rotation;
+    boolean rotated = isRotated(rotation);
+    Point currentNaturalSize =
+        rotated
+            ? new Point(displayInfo.logicalHeight, displayInfo.logicalWidth)
+            : new Point(displayInfo.logicalWidth, displayInfo.logicalHeight);
+    Point initialNaturalSize = initialDisplaySizes.getOrDefault(displayId, currentNaturalSize);
+    if (size == null) {
+      return "Physical size: "
+          + initialNaturalSize.x
+          + "x"
+          + initialNaturalSize.y
+          + "\n"
+          + (initialNaturalSize.equals(currentNaturalSize)
+              ? ""
+              : "Override size: " + currentNaturalSize.x + "x" + currentNaturalSize.y + "\n");
+    }
+    Point newNaturalSize = initialNaturalSize;
+    boolean reset = size.equals("reset");
+    if (!reset) {
+      int separator = size.indexOf('x');
+      if (separator <= 0 || separator >= size.length() - 1) {
+        return "Error: bad size " + size + "\n";
+      }
+      int w;
+      int h;
+      try {
+        w = parseDimension(size.substring(0, separator), displayInfo.logicalDensityDpi);
+        h = parseDimension(size.substring(separator + 1), displayInfo.logicalDensityDpi);
+      } catch (NumberFormatException e) {
+        return "Error: bad number " + e + "\n";
+      }
+      if (w < 0 || h < 0) {
+        reset = true;
+      } else {
+        int maxSize = Math.max(initialNaturalSize.x, initialNaturalSize.y) * 3;
+        w = Math.min(Math.max(w, 200), maxSize);
+        h = Math.min(Math.max(h, 200), maxSize);
+        newNaturalSize = new Point(w, h);
+      }
+    }
+    if (reset || newNaturalSize.equals(initialNaturalSize)) {
+      initialDisplaySizes.remove(displayId);
+    } else {
+      initialDisplaySizes.putIfAbsent(displayId, currentNaturalSize);
+    }
+    int logicalWidth = rotated ? newNaturalSize.y : newNaturalSize.x;
+    int logicalHeight = rotated ? newNaturalSize.x : newNaturalSize.y;
+    changeDisplay(displayId, logicalWidth, logicalHeight, displayInfo.logicalDensityDpi, rotation);
+    return "";
+  }
+
+  private static boolean isRotated(int rotation) {
+    return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
+  }
+
+  private static int parseDimension(String dimension, int densityDpi) {
+    if (dimension.endsWith("px")) {
+      return Integer.parseInt(dimension.substring(0, dimension.length() - 2));
+    }
+    if (dimension.endsWith("dp")) {
+      return Integer.parseInt(dimension.substring(0, dimension.length() - 2))
+          * densityDpi
+          / DisplayMetrics.DENSITY_DEFAULT;
+    }
+    return Integer.parseInt(dimension);
+  }
+
+  private static String runDisplayDensity(int displayId, @Nullable String density) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return "";
+    }
+    int currentDensity = displayInfo.logicalDensityDpi;
+    int initialDensity = initialDisplayDensities.getOrDefault(displayId, currentDensity);
+    if (density == null) {
+      return "Physical density: "
+          + initialDensity
+          + "\n"
+          + (initialDensity == currentDensity ? "" : "Override density: " + currentDensity + "\n");
+    }
+    int newDensity = initialDensity;
+    boolean reset = density.equals("reset");
+    if (!reset) {
+      try {
+        newDensity = Integer.parseInt(density);
+      } catch (NumberFormatException e) {
+        return "Error: bad number " + e + "\n";
+      }
+      if (newDensity < 72) {
+        return "Error: density must be >= 72\n";
+      }
+    }
+    if (reset || newDensity == initialDensity) {
+      initialDisplayDensities.remove(displayId);
+    } else {
+      initialDisplayDensities.putIfAbsent(displayId, currentDensity);
+    }
+    changeDisplay(
+        displayId,
+        displayInfo.logicalWidth,
+        displayInfo.logicalHeight,
+        newDensity,
+        displayInfo.rotation);
+    return "";
+  }
+
+  /** Gives a display a size in pixels and a density, and its windows the configuration for them. */
+  private static void changeDisplay(
+      int displayId, int width, int height, int densityDpi, int rotation) {
+    float density = densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT;
+    int widthDp = Math.round(width / density);
+    int heightDp = Math.round(height / density);
+    int shortSide = Math.min(widthDp, heightDp);
+    int longSide = Math.max(widthDp, heightDp);
+    String sizeQualifier;
+    String longQualifier;
+    if (longSide < 470) {
+      sizeQualifier = "small";
+      longQualifier = "notlong";
+    } else {
+      if (longSide >= 960 && shortSide >= 720) {
+        sizeQualifier = "xlarge";
+      } else if (longSide >= 640 && shortSide >= 480) {
+        sizeQualifier = "large";
+      } else {
+        sizeQualifier = "normal";
+      }
+      longQualifier = ((longSide * 3) / 5) >= (shortSide - 1) ? "long" : "notlong";
+    }
+    // Apply layout qualifiers first, then exact pixel size + density so DeviceConfig preserves
+    // exact pixel dimensions (avoiding dp->px rounding loss at non-integer densities like 420dpi)
+    // while updating smallestScreenWidthDp and screenLayout.
+    String qualifiers =
+        "+sw"
+            + shortSide
+            + "dp-"
+            + sizeQualifier
+            + "-"
+            + longQualifier
+            + "-"
+            + (width > height ? "land" : "port")
+            + " +"
+            + densityDpi
+            + "dpi-"
+            + width
+            + "x"
+            + height;
+    if (displayId == Display.DEFAULT_DISPLAY) {
+      RuntimeEnvironment.setQualifiers(qualifiers);
+    } else {
+      ShadowDisplayManager.changeDisplay(displayId, qualifiers);
+    }
+    DisplayInfo updated = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (updated != null && updated.rotation != rotation) {
+      updated.rotation = rotation;
+      Shadow.<ShadowDisplayManagerGlobal>extract(DisplayManagerGlobal.getInstance())
+          .changeDisplay(displayId, updated);
+      shadowMainLooper().idle();
+    }
+  }
+
+  @Resetter
+  public static void reset() {
+    initialDisplaySizes.clear();
+    initialDisplayDensities.clear();
   }
 
   /**
