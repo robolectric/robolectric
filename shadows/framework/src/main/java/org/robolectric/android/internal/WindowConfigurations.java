@@ -392,13 +392,127 @@ public final class WindowConfigurations {
 
   /**
    * Returns how the configuration of an activity in a freeform window with the given bounds on the
-   * given display differs from the global configuration. Returns null for a display that does not
-   * exist, and before P.
+   * given display differs from the global configuration. As the window manager does, the window is
+   * at least as large as the activity's minimal size, or as the default one. Returns null for a
+   * display that does not exist, and before P.
    */
   @Nullable
-  public static Configuration getFreeformOverrideConfiguration(int displayId, Rect bounds) {
+  public static Configuration getFreeformOverrideConfiguration(
+      int displayId, Rect bounds, ActivityInfo activityInfo) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return null;
+    }
+    int defaultMinimalSize =
+        (int)
+            (DEFAULT_MINIMAL_SIZE_RESIZABLE_TASK_DP
+                * displayInfo.logicalDensityDpi
+                / (float) DisplayMetrics.DENSITY_DEFAULT);
+    ActivityInfo.WindowLayout windowLayout = activityInfo.windowLayout;
+    int minWidth =
+        windowLayout != null && windowLayout.minWidth > 0
+            ? windowLayout.minWidth
+            : defaultMinimalSize;
+    int minHeight =
+        windowLayout != null && windowLayout.minHeight > 0
+            ? windowLayout.minHeight
+            : defaultMinimalSize;
+    Rect windowBounds = new Rect(bounds);
+    windowBounds.right = Math.max(windowBounds.right, windowBounds.left + minWidth);
+    windowBounds.bottom = Math.max(windowBounds.bottom, windowBounds.top + minHeight);
     return getWindowOverrideConfiguration(
-        displayId, bounds, WindowConfiguration.WINDOWING_MODE_FREEFORM);
+        displayId, windowBounds, WindowConfiguration.WINDOWING_MODE_FREEFORM);
+  }
+
+  /**
+   * Returns whether the window manager lets the activity be in multi-window mode on the given
+   * display, matching AOSP's {@code TaskFragment#supportsMultiWindowInDisplayArea}: checking
+   * resizeability (including developer overrides, PiP support, universal resizability, and {@code
+   * config_supportsNonResizableMultiWindow}) and activity minimal width/height thresholds ({@code
+   * config_respectsActivityMinWidthHeightMultiWindow}).
+   */
+  public static boolean supportsMultiWindow(
+      @Nullable Context context, ActivityInfo activityInfo, int displayId) {
+    if (!isResizeableForMultiWindow(context, activityInfo, displayId)
+        && !supportsNonResizableMultiWindow(context, displayId)) {
+      return false;
+    }
+    return supportsActivityMinWidthHeightMultiWindow(activityInfo, displayId);
+  }
+
+  private static boolean isResizeableForMultiWindow(
+      @Nullable Context context, ActivityInfo activityInfo, int displayId) {
+    if (ActivityInfo.isResizeableMode(activityInfo.resizeMode)
+        || (activityInfo.flags & ActivityInfo.FLAG_SUPPORTS_PICTURE_IN_PICTURE) != 0) {
+      return true;
+    }
+    ContentResolver resolver = context != null ? context.getContentResolver() : null;
+    if (resolver != null
+        && Settings.Global.getInt(
+                resolver, Settings.Global.DEVELOPMENT_FORCE_RESIZABLE_ACTIVITIES, 0)
+            != 0) {
+      return true;
+    }
+    ApplicationInfo appInfo =
+        activityInfo.applicationInfo != null
+            ? activityInfo.applicationInfo
+            : (context != null ? context.getApplicationInfo() : null);
+    if (appInfo == null) {
+      return false;
+    }
+    PackageManager packageManager = context != null ? context.getPackageManager() : null;
+    ComponentName componentName =
+        activityInfo.packageName != null && activityInfo.name != null
+            ? new ComponentName(activityInfo.packageName, activityInfo.name)
+            : null;
+    return isUniversalResizeable(packageManager, appInfo, componentName, displayId);
+  }
+
+  private static boolean supportsNonResizableMultiWindow(@Nullable Context context, int displayId) {
+    ContentResolver resolver = context != null ? context.getContentResolver() : null;
+    if (resolver != null
+        && RuntimeEnvironment.getApiLevel() >= VERSION_CODES.S
+        && Settings.Global.getInt(
+                resolver, Settings.Global.DEVELOPMENT_ENABLE_NON_RESIZABLE_MULTI_WINDOW, 0)
+            != 0) {
+      return true;
+    }
+    int supportsNonResizable = getIntegerResource("config_supportsNonResizableMultiWindow", -1);
+    return supportsNonResizable > 0 || (supportsNonResizable == 0 && isLargeScreen(displayId));
+  }
+
+  private static boolean supportsActivityMinWidthHeightMultiWindow(
+      ActivityInfo activityInfo, int displayId) {
+    ActivityInfo.WindowLayout windowLayout = activityInfo.windowLayout;
+    if (windowLayout == null || (windowLayout.minWidth <= 0 && windowLayout.minHeight <= 0)) {
+      return true;
+    }
+    int respectsMinimalSize =
+        getIntegerResource("config_respectsActivityMinWidthHeightMultiWindow", -1);
+    if (respectsMinimalSize < 0 || (respectsMinimalSize == 0 && isLargeScreen(displayId))) {
+      return true;
+    }
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return true;
+    }
+    if (displayInfo.logicalWidth > displayInfo.logicalHeight) {
+      float minPctWidth = getFloatResource("config_minPercentageMultiWindowSupportWidth", 0.5f);
+      int maxSupportMinWidth = (int) (minPctWidth * displayInfo.logicalWidth);
+      return windowLayout.minWidth <= maxSupportMinWidth;
+    } else {
+      float minPctHeight = getFloatResource("config_minPercentageMultiWindowSupportHeight", 0.3f);
+      int maxSupportMinHeight = (int) (minPctHeight * displayInfo.logicalHeight);
+      return windowLayout.minHeight <= maxSupportMinHeight;
+    }
+  }
+
+  /**
+   * Returns whether the window manager lets the activity be in split screen on the given display.
+   */
+  public static boolean supportsSplitScreen(
+      @Nullable Context context, ActivityInfo activityInfo, int displayId) {
+    return supportsMultiWindow(context, activityInfo, displayId);
   }
 
   /**
