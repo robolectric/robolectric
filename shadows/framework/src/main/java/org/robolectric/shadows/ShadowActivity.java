@@ -126,6 +126,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   private boolean hasReportedFullyDrawn = false;
   private boolean isInPictureInPictureMode = false;
   @Nullable private PictureInPictureParams pictureInPictureParams;
+  private boolean isTopResumedActivity = false;
+  // Whether the activity was launched into a window of its own, and hasn't taken the focus yet.
+  private boolean launchedInWindow = false;
   private Object splashScreen = null;
   private boolean showWhenLocked = false;
   private boolean turnScreenOn = false;
@@ -324,6 +327,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       if (WindowConfigurations.isInPictureInPictureMode(activityConfig)) {
         isInPictureInPictureMode = true;
       }
+      launchedInWindow =
+          overrideConfig == null
+              && (launchWindowOverrideConfig != null || adjacentLaunchOverrideConfig != null);
     }
 
     int theme = activityInfo.getThemeResource();
@@ -844,9 +850,58 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     return controller;
   }
 
+  @Implementation(minSdk = Q)
+  protected void performTopResumedActivityChanged(boolean isTopResumedActivity, String reason) {
+    if (isTopResumedActivity) {
+      takeFocusIfLaunchedInWindow();
+    }
+    this.isTopResumedActivity = isTopResumedActivity;
+    reflector(DirectActivityReflector.class, realActivity)
+        .performTopResumedActivityChanged(isTopResumedActivity, reason);
+  }
+
+  /**
+   * Takes focus from other activities when this activity was launched into a window of its own (or
+   * over an existing multi-window activity). Invoked on Q+ via {@link
+   * #performTopResumedActivityChanged} and on P via {@link ActivityController#topActivityResumed}.
+   */
+  void takeFocusIfLaunchedInWindow() {
+    if (launchedInWindow) {
+      launchedInWindow = false;
+      takeFocusFromOtherActivities();
+      ShadowWindowManagerGlobal.bringWindowToFront(
+          reflector(ActivityReflector.class, realActivity).getToken());
+    } else if (hasOtherMultiWindowActivity()) {
+      takeFocusFromOtherActivities();
+    }
+  }
+
+  private boolean hasOtherMultiWindowActivity() {
+    for (Activity activity : LiveActivities.get()) {
+      if (activity != realActivity
+          && WindowConfigurations.isInMultiWindowMode(activity.getResources().getConfiguration())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Moves the focus to this activity if it shares the screen with others, as touching its window
+   * does on a device.
+   */
+  void onTouched() {
+    if (controller != null
+        && realActivity.isResumed()
+        && WindowConfigurations.isInMultiWindowMode(
+            realActivity.getResources().getConfiguration())) {
+      takeFocus();
+    }
+  }
+
   /**
    * Makes the activity leave split screen as when the user drags the divider to an edge: it fills
-   * its display, and is stopped if it is on the side that is dismissed.
+   * its display, and is stopped if it is on the side that is dismissed, or takes the focus.
    */
   void leaveSplitScreen(boolean dismissed) {
     if (controller == null) {
@@ -855,9 +910,47 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     WindowConfigurations.clearSplitScreen(realActivity);
     changeWindow(null);
     Activity activity = (Activity) controller.get();
-    if (dismissed && activity.isResumed()) {
-      controller.topActivityResumed(false).pause().stop();
+    if (!activity.isResumed()) {
+      return;
     }
+    if (dismissed) {
+      controller.topActivityResumed(false).pause().stop();
+    } else {
+      Shadow.<ShadowActivity>extract(activity).takeFocus();
+    }
+  }
+
+  /** Makes the activity the top resumed one, with the focused window, instead of the others. */
+  private void takeFocus() {
+    takeFocusFromOtherActivities();
+    ShadowWindowManagerGlobal.bringWindowToFront(
+        reflector(ActivityReflector.class, realActivity).getToken());
+    if (!isTopResumedActivity) {
+      controller.topActivityResumed(true);
+    }
+    if (hasAttachedWindow(realActivity) && !hasWindowFocus(realActivity)) {
+      controller.windowFocusChanged(true);
+    }
+  }
+
+  private void takeFocusFromOtherActivities() {
+    for (Activity activity : LiveActivities.get()) {
+      ShadowActivity shadowActivity = Shadow.extract(activity);
+      if (activity == realActivity || shadowActivity.controller == null) {
+        continue;
+      }
+      if (shadowActivity.isTopResumedActivity) {
+        shadowActivity.controller.topActivityResumed(false);
+      }
+      if (hasWindowFocus(activity)) {
+        shadowActivity.controller.windowFocusChanged(false);
+      }
+    }
+  }
+
+  private static boolean hasWindowFocus(Activity activity) {
+    View decorView = activity.getWindow().peekDecorView();
+    return decorView != null && decorView.hasWindowFocus();
   }
 
   /** Sets if startIntentSenderForRequestCode will throw an IntentSender.SendIntentException. */
@@ -1272,10 +1365,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       if (!activity.isResumed()) {
         controller.resume();
       }
-      controller.topActivityResumed(true);
-      if (hasAttachedWindow(activity)) {
-        controller.windowFocusChanged(true);
-      }
+      Shadow.<ShadowActivity>extract(activity).takeFocus();
     }
   }
 
@@ -1597,5 +1687,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     void requestPermissions(String[] permissions, int requestCode, int deviceId);
 
     void setLocusContext(LocusId locusId, @Nullable Bundle bundle);
+
+    void performTopResumedActivityChanged(boolean isTopResumedActivity, String reason);
   }
 }

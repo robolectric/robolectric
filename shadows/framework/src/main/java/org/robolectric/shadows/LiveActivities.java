@@ -1,6 +1,9 @@
 package org.robolectric.shadows;
 
+import static org.robolectric.util.reflector.Reflector.reflector;
+
 import android.app.Activity;
+import android.os.IBinder;
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitor;
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
@@ -38,5 +41,18 @@ final class LiveActivities {
     } catch (IllegalStateException | IllegalArgumentException e) {
       return null;
     }
+  }
+
+  /** Returns the live activity with the given token, or null if there is none. */
+  @Nullable
+  static Activity get(@Nullable IBinder token) {
+    if (token != null) {
+      for (Activity activity : get()) {
+        if (reflector(ActivityReflector.class, activity).getToken() == token) {
+          return activity;
+        }
+      }
+    }
+    return null;
   }
 }

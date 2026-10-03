@@ -63,6 +63,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map.Entry;
@@ -112,6 +113,40 @@ public class ShadowWindowManagerGlobal {
 
   static void notifyResize(IWindow window) {
     getWindowSessionDelegate().sendResize(window);
+  }
+
+  /** Raises windows belonging to the given activity token to the top of z-order. */
+  static void bringWindowToFront(@Nullable IBinder token) {
+    if (token == null) {
+      return;
+    }
+    WindowManagerGlobalReflector global =
+        reflector(WindowManagerGlobalReflector.class, WindowManagerGlobal.getInstance());
+    List<View> views = global.getWindowViews();
+    List<ViewRootImpl> roots = global.getRoots();
+    List<WindowManager.LayoutParams> params = global.getParams();
+    if (views != null
+        && roots != null
+        && params != null
+        && views.size() == roots.size()
+        && views.size() == params.size()) {
+      List<View> movedViews = new ArrayList<>();
+      List<ViewRootImpl> movedRoots = new ArrayList<>();
+      List<WindowManager.LayoutParams> movedParams = new ArrayList<>();
+      for (int i = 0; i < params.size(); ) {
+        if (params.get(i).token == token) {
+          movedViews.add(views.remove(i));
+          movedRoots.add(roots.remove(i));
+          movedParams.add(params.remove(i));
+        } else {
+          i++;
+        }
+      }
+      views.addAll(movedViews);
+      roots.addAll(movedRoots);
+      params.addAll(movedParams);
+    }
+    getWindowSessionDelegate().bringWindowToFront(token);
   }
 
   /** Sends the windows on a display their new frames and configuration. */
@@ -247,6 +282,9 @@ public class ShadowWindowManagerGlobal {
 
     @Accessor("mRoots")
     List<ViewRootImpl> getRoots();
+
+    @Accessor("mParams")
+    List<WindowManager.LayoutParams> getParams();
   }
 
   @ForType(className = "android.view.AddWindowResult")
@@ -386,6 +424,21 @@ public class ShadowWindowManagerGlobal {
       transferWindowInsetsControlTo(windows.values().stream().reduce((a, b) -> b).orElse(null));
     }
 
+    void bringWindowToFront(IBinder token) {
+      List<Entry<IWindow, WindowInfo>> moved = new ArrayList<>();
+      for (Iterator<Entry<IWindow, WindowInfo>> it = windows.entrySet().iterator();
+          it.hasNext(); ) {
+        Entry<IWindow, WindowInfo> entry = it.next();
+        if (entry.getValue().attrs != null && entry.getValue().attrs.token == token) {
+          moved.add(entry);
+          it.remove();
+        }
+      }
+      for (Entry<IWindow, WindowInfo> entry : moved) {
+        windows.put(entry.getKey(), entry.getValue());
+      }
+    }
+
     protected int relayout(Object[] args) {
       int sdk = getApiLevel();
       WindowRelayoutResult windowLayoutResult =
@@ -505,7 +558,7 @@ public class ShadowWindowManagerGlobal {
       Rect contentFrame = new Rect(windowInfo.displayFrame);
       systemUi.adjustFrameForInsets(attrs, contentFrame);
       // The windows of an activity in a window of its own, such as a freeform window, are in it.
-      Activity activity = getActivity(attrs.token);
+      Activity activity = getApiLevel() >= P ? LiveActivities.get(attrs.token) : null;
       Rect activityWindowBounds =
           activity != null
               ? WindowConfigurations.getWindowBounds(
@@ -765,7 +818,7 @@ public class ShadowWindowManagerGlobal {
 
     @Nullable
     private static Configuration getWindowOverrideConfiguration(WindowInfo windowInfo) {
-      Activity activity = getActivity(windowInfo.attrs.token);
+      Activity activity = getApiLevel() >= P ? LiveActivities.get(windowInfo.attrs.token) : null;
       if (activity != null) {
         Configuration activityOverrideConfig =
             WindowConfigurations.getCurrentWindowOverrideConfiguration(activity);
@@ -774,20 +827,6 @@ public class ShadowWindowManagerGlobal {
         }
       }
       return WindowConfigurations.getDisplayOverrideConfiguration(windowInfo.displayId);
-    }
-
-    /** Returns the live activity with the given token, if there is one. */
-    @Nullable
-    private static Activity getActivity(@Nullable IBinder token) {
-      if (token == null || getApiLevel() < P) {
-        return null;
-      }
-      for (Activity activity : LiveActivities.get()) {
-        if (reflector(ActivityReflector.class, activity).getToken() == token) {
-          return activity;
-        }
-      }
-      return null;
     }
 
     private void transferWindowInsetsControlTo(WindowInfo windowInfo) {

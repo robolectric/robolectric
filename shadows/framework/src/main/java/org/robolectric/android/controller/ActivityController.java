@@ -81,6 +81,10 @@ public class ActivityController<T extends Activity>
   private LifecycleState currentState = LifecycleState.INITIAL;
   private boolean pendingStoppedConfigurationChange;
   private boolean isTopResumed;
+  // Whether the activity was told that it isn't the top resumed one, which a recreation keeps.
+  private boolean lostTopResumedState;
+  // Whether the activity explicitly lost window focus, which a recreation keeps.
+  private boolean lostWindowFocus;
 
   public static <T extends Activity> ActivityController<T> of(
       T activity, Intent intent, @Nullable Bundle activityOptions) {
@@ -249,7 +253,12 @@ public class ActivityController<T extends Activity>
    */
   @CanIgnoreReturnValue
   public ActivityController<T> topActivityResumed(boolean isTop) {
+    lostTopResumedState = !isTop;
     if (RuntimeEnvironment.getApiLevel() < Q) {
+      if (isTop && RuntimeEnvironment.getApiLevel() == P) {
+        ReflectionHelpers.callInstanceMethod(
+            Shadow.<ShadowActivity>extract(component), "takeFocusIfLaunchedInWindow");
+      }
       return this;
     }
     invokeWhilePaused(() -> {
@@ -288,6 +297,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> windowFocusChanged(boolean hasFocus) {
+    lostWindowFocus = !hasFocus;
     ViewRootImpl root = getViewRoot();
     if (root == null) {
       // root can be null if looper was paused during visible. Flush the looper and try again
@@ -850,8 +860,12 @@ public class ActivityController<T extends Activity>
     resume();
     postResume();
     visible();
-    windowFocusChanged(true);
-    topActivityResumed(true);
+    if (!lostWindowFocus && !lostTopResumedState) {
+      windowFocusChanged(true);
+    }
+    if (!lostTopResumedState) {
+      topActivityResumed(true);
+    }
 
     // Move back to the original stage. If the original stage was transient stage, it will bring it
     // to resumed state to match the on device behavior.
