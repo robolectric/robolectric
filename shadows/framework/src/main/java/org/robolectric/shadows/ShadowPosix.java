@@ -67,4 +67,16 @@ public class ShadowPosix {
       throws ErrnoException {
     return stat(null);
   }
+
+  @Implementation
+  protected void socketpair(
+      int domain, int type, int protocol, FileDescriptor fd1, FileDescriptor fd2)
+      throws ErrnoException {
+    ShadowLinux.createSocketPair(domain, type, protocol, fd1, fd2);
+  }
+
+  @Implementation
+  protected void shutdown(FileDescriptor fd, int how) throws ErrnoException {
+    ShadowLinux.shutdownSocketFd(fd, how);
+  }
 }
