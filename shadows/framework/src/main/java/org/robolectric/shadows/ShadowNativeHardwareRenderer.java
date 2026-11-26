@@ -49,6 +49,14 @@ import org.robolectric.util.reflector.Static;
 public class ShadowNativeHardwareRenderer {
   @RealObject private HardwareRenderer realHardwareRenderer;
 
+  /**
+   * The callback set with {@code setFrameCommitCallback} for the next frame. HWUI under Robolectric
+   * never calls one back (before {@code VANILLA_ICE_CREAM} {@code nSetFrameCommitCallback} has no
+   * native implementation at all), so {@link #syncAndDrawFrame} calls it once the frame is drawn,
+   * as HWUI does once the frame is committed.
+   */
+  private Object frameCommitCallback;
+
   @Implementation(maxSdk = UPSIDE_DOWN_CAKE)
   protected static void disableVsync() {
     HardwareRendererNatives.disableVsync();
@@ -222,8 +230,11 @@ public class ShadowNativeHardwareRenderer {
     if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
       // In RUNNING mode, SystemClock.uptimeNanos() is already tied to System.nanoTime(), so no
       // clock offset adjustment is needed.
-      return reflector(HardwareRendererReflector.class, realHardwareRenderer)
-          .syncAndDrawFrame(frameInfo);
+      int result =
+          reflector(HardwareRendererReflector.class, realHardwareRenderer)
+              .syncAndDrawFrame(frameInfo);
+      notifyFrameCommitted(result);
+      return result;
     }
 
     // 'offset' represents the difference between the host's real monotonic clock
@@ -256,7 +267,23 @@ public class ShadowNativeHardwareRenderer {
       // consistent.
       adjustFrameInfoTimes(frameInfo.frameInfo, -offset);
     }
+    notifyFrameCommitted(result);
     return result;
+  }
+
+  @Implementation(minSdk = S_V2, maxSdk = BAKLAVA)
+  protected void setFrameCommitCallback(
+      @ClassName("android.graphics.HardwareRenderer$FrameCommitCallback") Object callback) {
+    frameCommitCallback = callback;
+  }
+
+  private void notifyFrameCommitted(int syncResult) {
+    Object callback = frameCommitCallback;
+    frameCommitCallback = null;
+    if (callback != null) {
+      boolean didProduceBuffer = (syncResult & HardwareRenderer.SYNC_FRAME_DROPPED) == 0;
+      reflector(FrameCommitCallbackReflector.class, callback).onFrameCommit(didProduceBuffer);
+    }
   }
 
   /**
@@ -599,6 +626,11 @@ public class ShadowNativeHardwareRenderer {
   @Implementation(minSdk = UPSIDE_DOWN_CAKE, maxSdk = UPSIDE_DOWN_CAKE)
   protected static void nNotifyCallbackPending(long nativeProxy) {
     // nNotifyCallbackPending not supported in host graphics on U, so just no-op it for now
+  }
+
+  @ForType(className = "android.graphics.HardwareRenderer$FrameCommitCallback")
+  interface FrameCommitCallbackReflector {
+    void onFrameCommit(boolean didProduceBuffer);
   }
 
   @ForType(HardwareRenderer.class)
