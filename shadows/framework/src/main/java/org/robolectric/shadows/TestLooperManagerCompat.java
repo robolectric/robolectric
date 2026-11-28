@@ -18,42 +18,34 @@ import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
 
 /**
- * Compat class that supports the {@link TestLooperManager} Baklava+ functionality on older Android
- * SDKs.
+ * Reads and takes messages from a looper's queue as {@link TestLooperManager} does: through the
+ * queue's test methods from Baklava, and through a fork of their implementation before.
  */
 @SuppressWarnings("NonFinalStaticField")
 final class TestLooperManagerCompat implements AutoCloseable {
 
   private final MessageQueue queue;
 
-  // the TestLooperManager to defer to. Will only be non-null if running
-  // on an Android API level that supports it
-  private final TestLooperManager delegate;
-
   TestLooperManagerCompat(MessageQueue queue) {
     this.queue = queue;
-    this.delegate = null;
   }
 
-  private TestLooperManagerCompat(TestLooperManager testLooperManager) {
-    this.queue = null;
-    this.delegate = testLooperManager;
-  }
-
+  /**
+   * Reads {@code looper}'s queue directly, without acquiring a {@link TestLooperManager}.
+   * Robolectric only reads a queue on its looper's own thread, where a manager would block nothing,
+   * and the framework allows only one manager per looper from Baklava, so acquiring one failed
+   * whenever a test or Espresso held it.
+   */
   static TestLooperManagerCompat acquire(Looper looper) {
-    if (getApiLevel() >= BAKLAVA) {
-      TestLooperManager testLooperManager = new TestLooperManager(looper);
-      return new TestLooperManagerCompat(testLooperManager);
-    } else {
-      return new TestLooperManagerCompat(looper.getQueue());
-    }
+    return new TestLooperManagerCompat(looper.getQueue());
   }
 
   @Nullable
   Long peekWhen() {
     try {
-      if (delegate != null) {
-        return delegate.peekWhen();
+      if (getApiLevel() >= BAKLAVA) {
+        // What TestLooperManager#peekWhen calls.
+        return reflector(LegacyMessageQueueReflector.class, queue).peekWhenForTest();
       } else {
         Message msg = legacyPeek();
         if (msg != null && msg.getTarget() == null) {
@@ -85,8 +77,9 @@ final class TestLooperManagerCompat implements AutoCloseable {
   }
 
   Message poll() {
-    if (delegate != null) {
-      return delegate.poll();
+    if (getApiLevel() >= BAKLAVA) {
+      // What TestLooperManager#poll calls.
+      return reflector(LegacyMessageQueueReflector.class, queue).pollForTest();
     } else {
       return legacyPoll(queue);
     }
@@ -133,11 +126,7 @@ final class TestLooperManagerCompat implements AutoCloseable {
   }
 
   @Override
-  public void close() {
-    if (delegate != null) {
-      delegate.release();
-    }
-  }
+  public void close() {}
 
   @Nullable
   Long peekTailWhen() {
@@ -157,11 +146,7 @@ final class TestLooperManagerCompat implements AutoCloseable {
   }
 
   private MessageQueue getQueue() {
-    if (delegate != null) {
-      return delegate.getMessageQueue();
-    } else {
-      return queue;
-    }
+    return queue;
   }
 
   @Nullable
@@ -208,5 +193,12 @@ final class TestLooperManagerCompat implements AutoCloseable {
     // Only available on > Baklava; used until TestLooperManager exposes a public equivalent.
     @Direct
     Message peekLastMessageForTest();
+
+    // Baklava+, what TestLooperManager#peekWhen and #poll call.
+    @Direct
+    Long peekWhenForTest();
+
+    @Direct
+    Message pollForTest();
   }
 }
