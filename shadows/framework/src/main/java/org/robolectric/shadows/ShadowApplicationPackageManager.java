@@ -73,6 +73,7 @@ import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.content.pm.VerifierDeviceIdentity;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
@@ -96,6 +97,8 @@ import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
 import java.io.File;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1339,6 +1342,74 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   @Implementation
   protected int checkSignatures(int uid1, int uid2) {
     return 0;
+  }
+
+  @Implementation(minSdk = P)
+  protected boolean hasSigningCertificate(String packageName, byte[] certificate, int type) {
+    try {
+      return hasCertificate(
+          getPackageInfo(packageName, GET_SIGNING_CERTIFICATES), certificate, type);
+    } catch (NameNotFoundException e) {
+      return false;
+    }
+  }
+
+  @Implementation(minSdk = P)
+  protected boolean hasSigningCertificate(int uid, byte[] certificate, int type) {
+    String[] packageNames = getPackagesForUid(uid);
+    if (packageNames == null) {
+      return false;
+    }
+    for (String packageName : packageNames) {
+      if (hasSigningCertificate(packageName, certificate, type)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * As {@code SigningDetails.hasCertificate}: a package signed by more than one signer has no
+   * single certificate, and one signed by a single signer has its current and past certificates.
+   */
+  private static boolean hasCertificate(PackageInfo packageInfo, byte[] certificate, int type) {
+    Signature[] certificates;
+    SigningInfo signingInfo = packageInfo.signingInfo;
+    if (signingInfo != null
+        && signingInfo.getApkContentsSigners() != null
+        && signingInfo.getApkContentsSigners().length > 0) {
+      certificates =
+          signingInfo.hasMultipleSigners() ? null : signingInfo.getSigningCertificateHistory();
+    } else {
+      // Fall back to signatures, as checkSignatures does.
+      certificates =
+          packageInfo.signatures != null && packageInfo.signatures.length == 1
+              ? packageInfo.signatures
+              : null;
+    }
+    if (certificates == null || certificate == null) {
+      return false;
+    }
+    for (Signature signature : certificates) {
+      byte[] bytes = signature.toByteArray();
+      if (type == PackageManager.CERT_INPUT_SHA256) {
+        bytes = sha256(bytes);
+      } else if (type != PackageManager.CERT_INPUT_RAW_X509) {
+        return false;
+      }
+      if (Arrays.equals(bytes, certificate)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static byte[] sha256(byte[] bytes) {
+    try {
+      return MessageDigest.getInstance("SHA-256").digest(bytes);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Implementation
