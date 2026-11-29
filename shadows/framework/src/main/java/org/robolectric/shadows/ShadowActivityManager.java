@@ -97,11 +97,27 @@ public class ShadowActivityManager {
         ClassParameter.from(Context.class, context),
         ClassParameter.from(Handler.class, handler));
     this.context = context;
-    ActivityManager.RunningAppProcessInfo processInfo = new ActivityManager.RunningAppProcessInfo();
-    fillInProcessInfo(processInfo);
-    processInfo.processName = context.getPackageName();
-    processInfo.pkgList = new String[] {context.getPackageName()};
-    processes.add(processInfo);
+    addProcessOnce(context.getPackageName());
+  }
+
+  /**
+   * Adds the app's process unless it is already listed. There is an {@code ActivityManager} for
+   * every context, and the app's process is listed once however many there are.
+   */
+  private static void addProcessOnce(String processName) {
+    synchronized (processes) {
+      for (ActivityManager.RunningAppProcessInfo info : processes) {
+        if (processName.equals(info.processName)) {
+          return;
+        }
+      }
+      ActivityManager.RunningAppProcessInfo processInfo =
+          new ActivityManager.RunningAppProcessInfo();
+      fillInProcessInfo(processInfo);
+      processInfo.processName = processName;
+      processInfo.pkgList = new String[] {processName};
+      processes.add(processInfo);
+    }
   }
 
   @Implementation
