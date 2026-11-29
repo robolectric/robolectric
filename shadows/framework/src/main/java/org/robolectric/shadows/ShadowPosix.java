@@ -21,9 +21,7 @@ public class ShadowPosix {
   }
 
   @Implementation
-  // actually preventing a 'static' mismatch
-  @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
-  public static StructStat stat(String path) throws ErrnoException {
+  public StructStat stat(String path) throws ErrnoException {
     int mode = ShadowOsConstants.getMode(path);
     long size = 0;
     long modifiedTime = 0;
@@ -51,16 +49,12 @@ public class ShadowPosix {
   }
 
   @Implementation
-  // actually preventing a 'static' mismatch
-  @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
-  protected static StructStat lstat(String path) throws ErrnoException {
+  protected StructStat lstat(String path) throws ErrnoException {
     return stat(path);
   }
 
   @Implementation
-  // actually preventing a 'static' mismatch
-  @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
-  protected static StructStat fstat(FileDescriptor fd) throws ErrnoException {
+  protected StructStat fstat(FileDescriptor fd) throws ErrnoException {
     return stat(null);
   }
 }
