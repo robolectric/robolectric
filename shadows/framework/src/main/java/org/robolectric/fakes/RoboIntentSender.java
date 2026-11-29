@@ -41,16 +41,13 @@ public class RoboIntentSender extends IntentSender {
       String requiredPermission)
       throws SendIntentException {
     try {
-      pendingIntent.send(
-          context,
-          code,
-          intent,
-          (PendingIntent.OnFinished)
-              (pendingIntent, intent1, resultCode, resultData, resultExtras) ->
+      PendingIntent.OnFinished pendingOnFinished =
+          onFinished == null
+              ? null
+              : (pendingIntent, intent1, resultCode, resultData, resultExtras) ->
                   onFinished.onSendFinished(
-                      RoboIntentSender.this, intent1, resultCode, resultData, resultExtras),
-          handler,
-          requiredPermission);
+                      RoboIntentSender.this, intent1, resultCode, resultData, resultExtras);
+      pendingIntent.send(context, code, intent, pendingOnFinished, handler, requiredPermission);
     } catch (PendingIntent.CanceledException e) {
       throw new SendIntentException(e);
     }

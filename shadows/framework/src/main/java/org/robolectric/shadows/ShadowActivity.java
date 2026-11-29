@@ -1141,11 +1141,11 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
               .send(
                   RuntimeEnvironment.getApplication(),
                   0,
+                  fillInIntent,
                   null,
                   null,
                   null,
-                  null,
-                  null,
+                  options,
                   requestCode);
         } catch (PendingIntent.CanceledException e) {
           throw new RuntimeException(e);

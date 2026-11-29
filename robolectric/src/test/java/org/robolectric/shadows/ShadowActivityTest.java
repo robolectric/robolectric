@@ -1539,6 +1539,24 @@ public class ShadowActivityTest {
   }
 
   @Test
+  public void startIntentSenderForResult_forwardsFillInIntentToMutablePendingIntent()
+      throws IntentSender.SendIntentException {
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    Intent baseIntent = new Intent("action");
+    Intent fillInIntent = new Intent().putExtra("remotecompose_metadata", "item-42");
+    PendingIntent pendingIntent =
+        PendingIntent.getActivity(getApplication(), 0, baseIntent, PendingIntent.FLAG_MUTABLE);
+
+    activity.startIntentSenderForResult(
+        pendingIntent.getIntentSender(), -1, fillInIntent, 0, 0, 0, null);
+
+    Intent started = shadowOf(getApplication()).getNextStartedActivity();
+    assertThat(started).isNotNull();
+    assertThat(started.getAction()).isEqualTo("action");
+    assertThat(started.getStringExtra("remotecompose_metadata")).isEqualTo("item-42");
+  }
+
+  @Test
   public void startIntentSenderForResult_throwsException() {
     Activity activity = Robolectric.setupActivity(Activity.class);
     shadowOf(activity).setThrowIntentSenderException(true);
