@@ -58,7 +58,7 @@ public final class CustomAppComponentFactory extends AppComponentFactory {
       @Nonnull ClassLoader cl, @Nonnull String className, Intent intent)
       throws InstantiationException, IllegalAccessException, ClassNotFoundException {
     if (className.contains(CustomConstructorActivity.class.getName())) {
-      return new CustomConstructorActivity(100);
+      return new CustomConstructorActivity(100, intent);
     }
     return super.instantiateActivity(cl, className, intent);
   }
