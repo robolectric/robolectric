@@ -25,6 +25,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ConfigurationInfo;
+import android.content.res.Configuration;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.Build.VERSION_CODES;
@@ -155,6 +156,22 @@ public class ShadowActivityManagerTest {
     assertThat(activityManager.getRecentTasks(Integer.MAX_VALUE, 0))
         .containsExactly(taskInfo1, taskInfo2, taskInfo3)
         .inOrder();
+  }
+
+  @Test
+  public void getRunningAppProcesses_withSeveralContexts_listsTheAppOnce() {
+    try (ActivityController<Activity> controller =
+        Robolectric.buildActivity(Activity.class).setup()) {
+      ActivityManager fromActivity = controller.get().getSystemService(ActivityManager.class);
+      ActivityManager fromNewContext =
+          application
+              .createConfigurationContext(new Configuration())
+              .getSystemService(ActivityManager.class);
+
+      assertThat(fromActivity.getRunningAppProcesses()).hasSize(1);
+      assertThat(fromNewContext.getRunningAppProcesses()).hasSize(1);
+      assertThat(activityManager.getRunningAppProcesses()).hasSize(1);
+    }
   }
 
   @Test
