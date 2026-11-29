@@ -116,6 +116,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableList;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -3363,6 +3364,89 @@ public class ShadowPackageManagerTest {
     assertThat(packageManager.checkSignatures("first.package", "second.package"))
         .isEqualTo(SIGNATURE_UNKNOWN_PACKAGE);
   }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_rawCertificate() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_B.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_sha256() throws Exception {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+    byte[] digest = MessageDigest.getInstance("SHA-256").digest(CERT_A.toByteArray());
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", digest, PackageManager.CERT_INPUT_SHA256))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_SHA256))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_pastCertificate() {
+    PackageInfo packageInfo = newPackageInfo("first.package", CERT_B);
+    shadowOf(packageInfo.signingInfo).setPastSigningCertificates(new Signature[] {CERT_A, CERT_B});
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_multipleSigners_isFalse() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A, CERT_B));
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_unknownPackage_isFalse() {
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_byUid() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+    shadowOf(packageManager).setPackagesForUid(10123, "first.package");
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                10123, CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                10124, CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  private static final Signature CERT_A = new Signature(new byte[] {1, 2, 3, 4});
+  private static final Signature CERT_B = new Signature(new byte[] {5, 6, 7, 8});
 
   private static PackageInfo newPackageInfo(String packageName, Signature... signatures) {
     PackageInfo firstPackageInfo = new PackageInfo();
