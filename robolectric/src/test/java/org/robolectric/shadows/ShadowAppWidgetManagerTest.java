@@ -35,6 +35,10 @@ import android.widget.RemoteViews;
 import android.widget.TextView;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -617,10 +621,114 @@ public class ShadowAppWidgetManagerTest {
 
       assertThat(applicationAppWidgetManager).isNotSameInstanceAs(activityAppWidgetManager);
 
-      applicationAppWidgetManager.updateAppWidgetOptions(1, null);
+      ComponentName provider = new ComponentName(context, SpanishTestAppWidgetProvider.class);
+      applicationAppWidgetManager.bindAppWidgetIdIfAllowed(42, provider);
+      Bundle options = new Bundle();
+      options.putString("k", "v");
+      applicationAppWidgetManager.updateAppWidgetOptions(42, options);
 
-      assertThat(activityAppWidgetManager.getAppWidgetOptions(1)).isNotNull();
+      assertThat(activityAppWidgetManager.getAppWidgetIds(provider)).asList().containsExactly(42);
+      assertThat(activityAppWidgetManager.getAppWidgetOptions(42).getString("k")).isEqualTo("v");
     }
+  }
+
+  @Test
+  public void updateAppWidget_unboundWidgetId_inflatesWithoutThrowing() {
+    RemoteViews remoteViews = new RemoteViews(context.getPackageName(), R.layout.remote_views);
+    remoteViews.setTextViewText(R.id.subtitle, "Unbound");
+
+    appWidgetManager.updateAppWidget(999, remoteViews);
+
+    View widgetView = shadowAppWidgetManager.getViewFor(999);
+    assertThat(widgetView).isNotNull();
+    assertThat(((TextView) widgetView.findViewById(R.id.subtitle)).getText().toString())
+        .isEqualTo("Unbound");
+  }
+
+  @Test
+  @Config(minSdk = VANILLA_ICE_CREAM)
+  public void updateAppWidget_drawInstructions_inflatesAndReupdatesCleanly() throws IOException {
+    ComponentName provider = new ComponentName(context, SpanishTestAppWidgetProvider.class);
+    appWidgetManager.bindAppWidgetIdIfAllowed(501, provider);
+    RemoteViews first =
+        new RemoteViews(
+            new RemoteViews.DrawInstructions.Builder(
+                    Collections.singletonList(minimalRemoteComposeDoc()))
+                .build());
+    RemoteViews second =
+        new RemoteViews(
+            new RemoteViews.DrawInstructions.Builder(
+                    Collections.singletonList(minimalRemoteComposeDoc()))
+                .build());
+
+    appWidgetManager.updateAppWidget(501, first);
+    View firstView = shadowAppWidgetManager.getViewFor(501);
+    assertThat(firstView).isNotNull();
+    assertThat(firstView.getClass().getName())
+        .isEqualTo("com.android.internal.widget.remotecompose.player.RemoteComposePlayer");
+
+    appWidgetManager.updateAppWidget(501, second);
+    View secondView = shadowAppWidgetManager.getViewFor(501);
+    assertThat(secondView).isNotNull();
+    assertThat(secondView).isNotSameInstanceAs(firstView);
+  }
+
+  @Test
+  public void updateAppWidget_byComponentName_updatesAllBoundWidgets() {
+    ComponentName provider = new ComponentName(context, SpanishTestAppWidgetProvider.class);
+    appWidgetManager.bindAppWidgetIdIfAllowed(10, provider);
+    appWidgetManager.bindAppWidgetIdIfAllowed(11, provider);
+    RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.remote_views);
+    views.setTextViewText(R.id.subtitle, "ByProvider");
+
+    appWidgetManager.updateAppWidget(provider, views);
+
+    assertThat(
+            ((TextView) shadowAppWidgetManager.getViewFor(10).findViewById(R.id.subtitle))
+                .getText()
+                .toString())
+        .isEqualTo("ByProvider");
+    assertThat(
+            ((TextView) shadowAppWidgetManager.getViewFor(11).findViewById(R.id.subtitle))
+                .getText()
+                .toString())
+        .isEqualTo("ByProvider");
+  }
+
+  @Test
+  public void partiallyUpdateAppWidget_reappliesOntoExistingView() {
+    int widgetId =
+        shadowAppWidgetManager.createWidget(
+            SpanishTestAppWidgetProvider.class, R.layout.remote_views);
+    View original = shadowAppWidgetManager.getViewFor(widgetId);
+    RemoteViews partial = new RemoteViews(context.getPackageName(), R.layout.remote_views);
+    partial.setTextViewText(R.id.subtitle, "Partial");
+
+    appWidgetManager.partiallyUpdateAppWidget(widgetId, partial);
+
+    assertThat(shadowAppWidgetManager.getViewFor(widgetId)).isSameInstanceAs(original);
+    assertThat(((TextView) original.findViewById(R.id.subtitle)).getText().toString())
+        .isEqualTo("Partial");
+
+    shadowAppWidgetManager.reconstructWidgetViewAsIfPhoneWasRotated(widgetId);
+    View recreated = shadowAppWidgetManager.getViewFor(widgetId);
+    assertThat(recreated).isNotSameInstanceAs(original);
+    assertThat(((TextView) recreated.findViewById(R.id.subtitle)).getText().toString())
+        .isEqualTo("Partial");
+  }
+
+  private static byte[] minimalRemoteComposeDoc() throws IOException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(baos);
+    out.writeByte(0);
+    out.writeInt(0);
+    out.writeInt(1);
+    out.writeInt(0);
+    out.writeInt(100);
+    out.writeInt(100);
+    out.writeLong(0L);
+    out.flush();
+    return baos.toByteArray();
   }
 
   public static class SpanishTestAppWidgetProvider extends AppWidgetProvider {
