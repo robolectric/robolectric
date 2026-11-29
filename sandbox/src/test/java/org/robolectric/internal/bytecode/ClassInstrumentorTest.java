@@ -121,7 +121,7 @@ public class ClassInstrumentorTest {
 
     // Define the class so there are no VerifyErrors
     byte[] instrumented = instrumentor.instrumentToBytes(clazz);
-    MethodHandles.lookup().defineClass(instrumented);
+    Class<?> unused = MethodHandles.lookup().defineClass(instrumented);
 
     // The constructor-splitting transform would rename <init> to $$robo$$...__constructor__.
     // If the fallback path was taken, no such method should exist.
@@ -151,7 +151,7 @@ public class ClassInstrumentorTest {
             classNode, InstrumentationConfiguration.newBuilder().build(), classNodeProvider);
     // Define the class so there are no VerifyErrors
     byte[] instrumented = instrumentor.instrumentToBytes(clazz);
-    MethodHandles.lookup().defineClass(instrumented);
+    Class<?> unused = MethodHandles.lookup().defineClass(instrumented);
 
     // The constructor-splitting transform renames the original to $$robo$$...__constructor__.
     String directCtorName =
