@@ -7,6 +7,7 @@ import android.app.Service;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -25,6 +26,35 @@ import org.robolectric.annotation.Config;
 @RunWith(AndroidJUnit4.class)
 @Config(manifest = "TestAndroidManifestWithAppComponentFactory.xml", minSdk = Build.VERSION_CODES.P)
 public class CustomAppComponentFactoryTest {
+
+  @Test
+  public void recreate_instantiatesActivityWithCustomConstructor() {
+    ActivityController<CustomConstructorActivity> controller =
+        Robolectric.buildActivity(CustomConstructorActivity.class).setup();
+    CustomConstructorActivity original = controller.get();
+
+    controller.recreate();
+
+    assertThat(controller.get()).isNotSameInstanceAs(original);
+    assertThat(controller.get().getIntValue()).isEqualTo(100);
+  }
+
+  @Test
+  public void configurationChange_instantiatesActivityWithCustomConstructor() {
+    ActivityController<CustomConstructorActivity> controller =
+        Robolectric.buildActivity(CustomConstructorActivity.class).setup();
+    CustomConstructorActivity original = controller.get();
+    Configuration config = new Configuration(original.getResources().getConfiguration());
+    config.orientation =
+        config.orientation == Configuration.ORIENTATION_LANDSCAPE
+            ? Configuration.ORIENTATION_PORTRAIT
+            : Configuration.ORIENTATION_LANDSCAPE;
+
+    controller.configurationChange(config);
+
+    assertThat(controller.get()).isNotSameInstanceAs(original);
+    assertThat(controller.get().getIntValue()).isEqualTo(100);
+  }
 
   @Test
   public void instantiateServiceWithCustomConstructor() {
