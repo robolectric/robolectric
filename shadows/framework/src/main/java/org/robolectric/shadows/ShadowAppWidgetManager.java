@@ -26,9 +26,12 @@ import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Multimap;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.robolectric.annotation.HiddenApi;
@@ -59,6 +62,8 @@ public class ShadowAppWidgetManager {
   private static final Multimap<UserHandle, AppWidgetProviderInfo> installedProvidersForProfile =
       HashMultimap.create();
   private static final Map<Integer, WidgetInfo> widgetInfos = new HashMap<>();
+  private static final Set<ShadowAppWidgetHost> hosts =
+      Collections.newSetFromMap(new WeakHashMap<>());
   private Context context;
 
   @Resetter
@@ -73,6 +78,28 @@ public class ShadowAppWidgetManager {
     installedProviders.clear();
     installedProvidersForProfile.clear();
     widgetInfos.clear();
+    hosts.clear();
+  }
+
+  static int allocateNextWidgetId() {
+    return nextWidgetId++;
+  }
+
+  static void registerHost(ShadowAppWidgetHost host) {
+    hosts.add(host);
+  }
+
+  @Nullable
+  static RemoteViews getLastRemoteViewsForHost(int appWidgetId) {
+    WidgetInfo widgetInfo = widgetInfos.get(appWidgetId);
+    return widgetInfo == null ? null : widgetInfo.lastRemoteViews;
+  }
+
+  static void deleteAppWidgetId(int appWidgetId) {
+    widgetInfos.remove(appWidgetId);
+    if (widgetInfos.isEmpty()) {
+      isWidgetsEnabled = false;
+    }
   }
 
   @Implementation
@@ -99,7 +126,9 @@ public class ShadowAppWidgetManager {
   }
 
   /**
-   * Simulates updating an {@code AppWidget} with a new set of views.
+   * Simulates updating an {@code AppWidget} with a new set of views. If a listening {@link
+   * android.appwidget.AppWidgetHost} owns a view for {@code appWidgetId}, updates that host view;
+   * otherwise applies or reapplies {@code views} into the widget's cached view.
    *
    * @param appWidgetId id of widget
    * @param views views to update
@@ -112,6 +141,27 @@ public class ShadowAppWidgetManager {
       widgetInfos.put(appWidgetId, widgetInfo);
     }
     widgetInfo.lastRemoteViews = views;
+
+    boolean ownedByHost = false;
+    AppWidgetHostView updatedHostView = null;
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      if (host.hasView(appWidgetId)) {
+        ownedByHost = true;
+      }
+      AppWidgetHostView hostView = host.onUpdateAppWidget(appWidgetId, views);
+      if (hostView != null && updatedHostView == null) {
+        updatedHostView = hostView;
+      }
+    }
+
+    if (updatedHostView != null) {
+      widgetInfo.view = updatedHostView.getChildCount() > 0 ? updatedHostView.getChildAt(0) : null;
+      widgetInfo.layoutId = views != null ? getRemoteViewsToApply(views).getLayoutId() : 0;
+      return;
+    }
+    if (ownedByHost) {
+      return;
+    }
 
     if (views == null) {
       widgetInfo.view = null;
@@ -144,8 +194,31 @@ public class ShadowAppWidgetManager {
       return;
     }
     reflector(RemoteViewsReflector.class, widgetInfo.lastRemoteViews).mergeRemoteViews(views);
-    if (widgetInfo.view != null) {
+    boolean updatedHost = false;
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      if (host.onPartiallyUpdateAppWidget(appWidgetId, views)) {
+        updatedHost = true;
+      }
+    }
+    if (!updatedHost && widgetInfo.view != null) {
       views.reapply(context, widgetInfo.view);
+    }
+  }
+
+  @Implementation
+  protected void notifyAppWidgetViewDataChanged(int[] appWidgetIds, int viewId) {
+    if (appWidgetIds == null) {
+      return;
+    }
+    for (int appWidgetId : appWidgetIds) {
+      notifyAppWidgetViewDataChanged(appWidgetId, viewId);
+    }
+  }
+
+  @Implementation
+  protected void notifyAppWidgetViewDataChanged(int appWidgetId, int viewId) {
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      host.onViewDataChanged(appWidgetId, viewId);
     }
   }
 
