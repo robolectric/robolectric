@@ -48,6 +48,8 @@ class RoboJavaModulePlugin : Plugin<Project> {
           args.addAll(
             "-Xep:CheckReturnValue:ERROR",
             "-XepOpt:CheckReturnValue:CheckAllConstructors=true",
+            // The JDK doesn't annotate these with @CheckReturnValue, so name them here.
+            "-XepOpt:CheckReturnValue:Packages=java.lang.invoke",
           )
         }
       }
