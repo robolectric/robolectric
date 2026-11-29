@@ -5075,9 +5075,10 @@ public class ShadowPackageManagerTest {
         packageManager.getProperty("org.robolectric.propertyString", packageName);
 
     assertThat(property.getString()).isEqualTo("propertyValue");
+    // Only the property code's own problems, as framework code can log errors of its own.
     assertThat(
             ShadowLog.getLogs().stream()
-                .filter(log -> log.type >= Log.ERROR)
+                .filter(log -> log.type >= Log.WARN && log.tag.equals("ManifestProperties"))
                 .map(log -> log.tag + ": " + log.msg)
                 .collect(Collectors.toList()))
         .isEmpty();
