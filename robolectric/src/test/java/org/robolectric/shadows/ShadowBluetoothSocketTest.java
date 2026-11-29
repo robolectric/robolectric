@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static com.google.common.truth.Truth.assertThat;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.Assert.assertThrows;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -11,7 +12,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PipedOutputStream;
 import java.util.Arrays;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -74,6 +78,77 @@ public class ShadowBluetoothSocketTest {
     bluetoothSocket.close();
 
     assertThrows(IOException.class, () -> bluetoothSocket.connect());
+  }
+
+  @Test
+  public void close_failsABlockedRead() throws Exception {
+    InputStream inputStream = bluetoothSocket.getInputStream();
+    CountDownLatch reading = new CountDownLatch(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Integer> read =
+          executor.submit(() -> {
+            reading.countDown();
+            return inputStream.read();
+          });
+      reading.await();
+
+      bluetoothSocket.close();
+
+      ExecutionException thrown =
+          assertThrows(ExecutionException.class, () -> read.get(5, SECONDS));
+      assertThat(thrown).hasCauseThat().isInstanceOf(IOException.class);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void close_readsWhatWasSentThenThrows() throws Exception {
+    shadowOf(bluetoothSocket).getInputStreamFeeder().write(DATA);
+
+    bluetoothSocket.close();
+
+    InputStream inputStream = bluetoothSocket.getInputStream();
+    byte[] b = new byte[1024];
+    int len = inputStream.read(b);
+    assertThat(Arrays.copyOf(b, len)).isEqualTo(DATA);
+    ExecutionException thrown =
+        assertThrows(ExecutionException.class, () -> readWithTimeout(inputStream));
+    assertThat(thrown).hasCauseThat().isInstanceOf(IOException.class);
+  }
+
+  @Test
+  public void inputFeederClosedByTest_readsEndOfStream() throws Exception {
+    // The test ending its own feed, without closing the socket, is still end of stream.
+    shadowOf(bluetoothSocket).getInputStreamFeeder().close();
+
+    assertThat(readWithTimeout(bluetoothSocket.getInputStream())).isEqualTo(-1);
+  }
+
+  @Test
+  public void close_failsLaterWrites() throws Exception {
+    bluetoothSocket.getOutputStream().write(DATA);
+
+    bluetoothSocket.close();
+
+    assertThrows(IOException.class, () -> bluetoothSocket.getOutputStream().write(DATA));
+    byte[] b = new byte[1024];
+    InputStream sink = shadowOf(bluetoothSocket).getOutputStreamSink();
+    int len = sink.read(b);
+    assertThat(Arrays.copyOf(b, len)).isEqualTo(DATA);
+    assertThat(readWithTimeout(sink)).isEqualTo(-1);
+  }
+
+  /** Reads one byte, failing rather than hanging if the stream never ends. */
+  private static int readWithTimeout(InputStream stream) throws Exception {
+    Callable<Integer> read = stream::read;
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      return executor.submit(read).get(5, SECONDS);
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
