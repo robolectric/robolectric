@@ -11,6 +11,7 @@ import static org.robolectric.Shadows.shadowOf;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.app.usage.StorageStatsManager;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -59,6 +60,134 @@ public class ShadowStorageManagerTest {
   }
 
   @Test
+  public void getStorageVolumes_byDefault_hasThePrimaryVolume() {
+    List<StorageVolume> volumes = storageManager.getStorageVolumes();
+
+    assertThat(volumes).hasSize(1);
+    StorageVolume volume = volumes.get(0);
+    assertThat(volume.isPrimary()).isTrue();
+    assertThat(volume.isEmulated()).isTrue();
+    assertThat(volume.isRemovable()).isFalse();
+    assertThat(volume.getState()).isEqualTo(Environment.MEDIA_MOUNTED);
+  }
+
+  @Test
+  public void getStorageVolume_byDefault_holdsExternalStorage() {
+    File file = new File(Environment.getExternalStorageDirectory(), "Pictures/photo.jpg");
+
+    StorageVolume volume = storageManager.getStorageVolume(file);
+
+    assertThat(volume).isNotNull();
+    assertThat(volume.isPrimary()).isTrue();
+  }
+
+  @Test
+  public void getPrimaryStorageVolume_byDefault_isThePrimaryVolume() {
+    assertThat(storageManager.getPrimaryStorageVolume().isPrimary()).isTrue();
+  }
+
+  @Test
+  public void getPrimaryStorageVolume_byDefault_hasNoFileSystemUuid() {
+    assertThat(storageManager.getPrimaryStorageVolume().getUuid()).isNull();
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getPrimaryStorageVolume_byDefault_hasTheDefaultStorageUuid() throws Exception {
+    StorageVolume volume = storageManager.getPrimaryStorageVolume();
+
+    assertThat(volume.getStorageUuid()).isEqualTo(StorageManager.UUID_DEFAULT);
+    StorageStatsManager stats = getApplication().getSystemService(StorageStatsManager.class);
+    assertThat(stats.getTotalBytes(volume.getStorageUuid())).isGreaterThan(0L);
+  }
+
+  @Test
+  public void getStorageVolumes_afterAddingAVolume_hasThePrimaryVolumeThenTheAddedOne() {
+    StorageVolume primary = storageManager.getPrimaryStorageVolume();
+    StorageVolume added = buildSecondaryStorageVolume(new File(sdcardStorage), "sd card");
+    shadowOf(storageManager).addStorageVolume(added);
+
+    assertThat(storageManager.getStorageVolumes()).containsExactly(primary, added).inOrder();
+  }
+
+  @Test
+  public void addStorageVolume_primaryVolume_throws() {
+    StorageVolume primary =
+        new StorageVolumeBuilder(
+                "primary", new File(internalStorage), "primary", UserHandle.of(0), "mounted")
+            .setIsPrimary(true)
+            .build();
+
+    assertThrows(
+        IllegalArgumentException.class, () -> shadowOf(storageManager).addStorageVolume(primary));
+  }
+
+  @Test
+  public void storageVolumeBuilder_byDefault_buildsASecondaryVolume() {
+    assertThat(buildAndGetStorageVolume(new File(sdcardStorage), "sd card").isPrimary()).isFalse();
+  }
+
+  @Test
+  public void setPrimaryStorageVolume_replacesTheBuiltInPrimaryVolume() {
+    StorageVolume primary =
+        new StorageVolumeBuilder(
+                "primary", new File(internalStorage), "primary", UserHandle.of(0), "mounted")
+            .setIsPrimary(true)
+            .build();
+
+    shadowOf(storageManager).setPrimaryStorageVolume(primary);
+
+    assertThat(storageManager.getPrimaryStorageVolume()).isSameInstanceAs(primary);
+    assertThat(storageManager.getStorageVolumes()).containsExactly(primary);
+  }
+
+  @Test
+  public void setPrimaryStorageVolume_unmounted_modelsMissingSharedStorage() {
+    StorageVolume unmounted =
+        new StorageVolumeBuilder(
+                "emulated;0",
+                Environment.getExternalStorageDirectory(),
+                "Internal shared storage",
+                UserHandle.of(0),
+                Environment.MEDIA_UNMOUNTED)
+            .setIsPrimary(true)
+            .build();
+
+    shadowOf(storageManager).setPrimaryStorageVolume(unmounted);
+
+    assertThat(storageManager.getPrimaryStorageVolume().getState())
+        .isEqualTo(Environment.MEDIA_UNMOUNTED);
+  }
+
+  @Test
+  public void setPrimaryStorageVolume_secondaryVolume_throws() {
+    StorageVolume secondary = buildSecondaryStorageVolume(new File(sdcardStorage), "sd card");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> shadowOf(storageManager).setPrimaryStorageVolume(secondary));
+  }
+
+  @Test
+  public void resetStorageVolumeList_restoresTheBuiltInPrimaryVolume() {
+    shadowOf(storageManager)
+        .setPrimaryStorageVolume(
+            new StorageVolumeBuilder(
+                    "primary", new File(internalStorage), "primary", UserHandle.of(0), "mounted")
+                .setIsPrimary(true)
+                .build());
+    shadowOf(storageManager)
+        .addStorageVolume(buildSecondaryStorageVolume(new File(sdcardStorage), "sd card"));
+
+    shadowOf(storageManager).resetStorageVolumeList();
+
+    List<StorageVolume> volumes = storageManager.getStorageVolumes();
+    assertThat(volumes).hasSize(1);
+    assertThat(volumes.get(0).isPrimary()).isTrue();
+    assertThat(volumes.get(0).getPathFile()).isEqualTo(Environment.getExternalStorageDirectory());
+  }
+
+  @Test
   public void getStorageVolumes() {
     File file1 = new File(sdcardStorage);
     shadowOf(storageManager).addStorageVolume(buildAndGetStorageVolume(file1, "sd card"));
@@ -74,9 +203,10 @@ public class ShadowStorageManagerTest {
     shadowOf(storageManager).addStorageVolume(buildAndGetStorageVolume(file2, "internal"));
 
     List<StorageVolume> volumeList = shadowOf(storageManager).getStorageVolumes();
-    assertThat(volumeList).hasSize(2);
-    StorageVolume storage1 = volumeList.get(0);
-    StorageVolume storage2 = volumeList.get(1);
+    // The built-in primary volume comes first.
+    assertThat(volumeList).hasSize(3);
+    StorageVolume storage1 = volumeList.get(1);
+    StorageVolume storage2 = volumeList.get(2);
     assertThat(storage1.getUuid()).isNotEqualTo(storage2.getUuid());
   }
 
@@ -134,6 +264,13 @@ public class ShadowStorageManagerTest {
 
     StorageManager anotherStorageManager = userContext.getSystemService(StorageManager.class);
     assertThat(shadowOf(anotherStorageManager).getStorageVolume(file1)).isNotNull();
+  }
+
+  private StorageVolume buildSecondaryStorageVolume(File file, String description) {
+    return new StorageVolumeBuilder(
+            "volume " + description, file, description, UserHandle.of(0), "mounted")
+        .setIsPrimary(false)
+        .build();
   }
 
   private StorageVolume buildAndGetStorageVolume(File file, String description) {
