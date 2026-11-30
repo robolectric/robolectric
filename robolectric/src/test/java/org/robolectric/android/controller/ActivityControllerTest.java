@@ -534,6 +534,66 @@ public class ActivityControllerTest {
   }
 
   @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_withLegacyFlag_resumesRecreatedActivityWithoutWindow() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_withLegacyFlag_whenStopped_recreatesRightAway() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_withLegacyFlag_doesNotDestroyFinishingRecreatedActivity() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<FinishingOnRecreationActivity> configController =
+        Robolectric.buildActivity(FinishingOnRecreationActivity.class).setup();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().isFinishing()).isTrue();
+    assertThat(configController.get().isDestroyed()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = Q, qualifiers = "port")
+  public void configurationChange_withLegacyFlag_whenNotTopResumed_reportsTopResumed() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<TopResumedActivity> configController =
+        Robolectric.buildActivity(TopResumedActivity.class).setup().topActivityResumed(false);
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().receivedTopResumed).isTrue();
+  }
+
+  @Test
   @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
   public void configurationChange_whenStoppedAndRecreatedActivityFinishes_doesNotResumeIt() {
     ActivityController<FinishingOnRecreationActivity> configController =

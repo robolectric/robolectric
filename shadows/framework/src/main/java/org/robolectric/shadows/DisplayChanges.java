@@ -42,7 +42,7 @@ final class DisplayChanges {
               displayId, activity.getApplicationContext().getResources().getConfiguration());
       if (controller != null
           && activity.getResources().getConfiguration().diff(configuration) != 0) {
-        controller.configurationChange();
+        changeConfiguration(controller);
       }
     }
     WindowManagerServiceDelegate.onDisplayChanged(displayId);
@@ -71,12 +71,26 @@ final class DisplayChanges {
           ClassParameter.from(int.class, Display.DEFAULT_DISPLAY));
       ShadowWindowManagerGlobal.moveWindowsToDisplay(
           reflector(ActivityReflector.class, activity).getToken(), Display.DEFAULT_DISPLAY);
-      controller.configurationChange();
+      changeConfiguration(controller);
       ViewRootImpl viewRoot = activity.getWindow().getDecorView().getViewRootImpl();
       if (controller.get() == activity && viewRoot != null) {
         // The window gets the default display's frame.
         Shadow.<ShadowViewRootImpl>extract(viewRoot).callDispatchResized();
       }
+    }
+  }
+
+  /**
+   * Applies the current configuration to an activity. With {@code
+   * robolectric.useLegacyConfigurationChange}, {@link ActivityController#configurationChange()}
+   * doesn't attach the window of an activity it recreates, so attach it here as before.
+   */
+  private static void changeConfiguration(ActivityController<?> controller) {
+    Activity activity = controller.get();
+    controller.configurationChange();
+    if (Boolean.getBoolean("robolectric.useLegacyConfigurationChange")
+        && controller.get() != activity) {
+      controller.visible();
     }
   }
 

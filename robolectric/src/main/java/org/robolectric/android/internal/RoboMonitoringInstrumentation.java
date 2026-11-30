@@ -441,6 +441,7 @@ public class RoboMonitoringInstrumentation extends Instrumentation {
   private void updateConfiguration(
       Configuration oldConfig, Configuration newConfig, DisplayMetrics newMetrics) {
     int changedConfig = oldConfig.diff(newConfig);
+    boolean legacy = Boolean.getBoolean("robolectric.useLegacyConfigurationChange");
     List<ActivityController<?>> controllers = new ArrayList<>(createdActivities);
     for (ActivityController<?> controller : controllers) {
       if (createdActivities.contains(controller)) {
@@ -450,8 +451,9 @@ public class RoboMonitoringInstrumentation extends Instrumentation {
           int displayId = activity.getWindowManager().getDefaultDisplay().getDisplayId();
           Configuration displayConfig =
               WindowConfigurations.getDisplayConfiguration(displayId, newConfig);
-          if (reflector(ActivityReflector.class, activity).getCurrentConfig().diff(displayConfig)
-              == 0) {
+          if (!legacy
+              && reflector(ActivityReflector.class, activity).getCurrentConfig().diff(displayConfig)
+                  == 0) {
             // The activity's configuration doesn't change, or it already received the change.
             continue;
           }
@@ -460,7 +462,7 @@ public class RoboMonitoringInstrumentation extends Instrumentation {
         } else {
           controller.configurationChange(newConfig, newMetrics, changedConfig);
         }
-        if (controller.get() != activity && controller.get().isResumed()) {
+        if (controller.get() != activity && (legacy || controller.get().isResumed())) {
           controller.visible();
         }
       }
