@@ -27,7 +27,7 @@ public final class StorageVolumeBuilder {
   private long maxFileSize = 100L;
   private final UserHandle owner;
   private String fsUuid = UUID.randomUUID().toString();
-  private final UUID uuid = UUID.randomUUID();
+  private UUID uuid = UUID.randomUUID();
   private final String state;
 
   public StorageVolumeBuilder(
@@ -82,6 +82,16 @@ public final class StorageVolumeBuilder {
 
   public StorageVolumeBuilder setFsUuid(String fsUuid) {
     this.fsUuid = fsUuid;
+    return this;
+  }
+
+  /**
+   * Sets the storage UUID returned by {@code StorageVolume#getStorageUuid()} on S and later. A
+   * random UUID by default; a device's primary emulated volume has {@code
+   * StorageManager.UUID_DEFAULT}.
+   */
+  public StorageVolumeBuilder setStorageUuid(UUID uuid) {
+    this.uuid = uuid;
     return this;
   }
 

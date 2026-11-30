@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Environment;
+import android.os.Process;
 import android.os.StatFs;
 import android.os.UserManager;
 import android.os.storage.StorageManager;
@@ -19,12 +20,14 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.annotation.concurrent.GuardedBy;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
@@ -48,11 +51,49 @@ public class ShadowStorageManager {
   private static final Map<UUID, Long> cacheQuotaBytesByUuid = new ConcurrentHashMap<>();
   private static final Map<UUID, Long> allocatableBytesByUuid = new ConcurrentHashMap<>();
 
+  @GuardedBy("ShadowStorageManager.class")
+  private static StorageVolume primaryVolume;
+
   @RealObject private StorageManager realStorageManager;
 
   @Implementation
   protected static StorageVolume[] getVolumeList(int userId, int flags) {
-    return storageVolumeList.toArray(new StorageVolume[0]);
+    return volumes().toArray(new StorageVolume[0]);
+  }
+
+  /**
+   * The volumes a test added with {@link #addStorageVolume}, or, until it adds one, the device's
+   * built-in shared storage: one primary, emulated volume at {@link
+   * Environment#getExternalStorageDirectory()}, as every device has.
+   */
+  private static List<StorageVolume> volumes() {
+    if (!storageVolumeList.isEmpty()) {
+      return storageVolumeList;
+    }
+    return Collections.singletonList(primaryVolume());
+  }
+
+  private static synchronized StorageVolume primaryVolume() {
+    if (primaryVolume == null) {
+      primaryVolume =
+          new StorageVolumeBuilder(
+                  "emulated;0",
+                  Environment.getExternalStorageDirectory(),
+                  "Internal shared storage",
+                  Process.myUserHandle(),
+                  Environment.MEDIA_MOUNTED)
+              .setIsPrimary(true)
+              .setIsEmulated(true)
+              .setIsRemovable(false)
+              .setMaxFileSize(0)
+              // As on a device, the built-in volume has no file system UUID, and its storage
+              // UUID is the default one.
+              .setFsUuid(null)
+              .setStorageUuid(
+                  RuntimeEnvironment.getApiLevel() >= O ? StorageManager.UUID_DEFAULT : null)
+              .build();
+    }
+    return primaryVolume;
   }
 
   /**
@@ -76,13 +117,14 @@ public class ShadowStorageManager {
   }
 
   /**
-   * Returns the storage volumes configured via {@link #addStorageVolume(StorageVolume)}.
+   * Returns the storage volumes configured via {@link #addStorageVolume(StorageVolume)}, or the
+   * built-in primary volume if none were added.
    *
    * @return StorageVolume list
    */
   @Implementation
   protected List<StorageVolume> getStorageVolumes() {
-    return storageVolumeList;
+    return volumes();
   }
 
   /** Clears the storageVolumeList. */
@@ -99,7 +141,7 @@ public class ShadowStorageManager {
    */
   @Implementation
   public StorageVolume getStorageVolume(File file) {
-    for (StorageVolume volume : storageVolumeList) {
+    for (StorageVolume volume : volumes()) {
       File volumeFile = volume.getPathFile();
       if (file.getAbsolutePath().startsWith(volumeFile.getAbsolutePath())) {
         return volume;
@@ -423,6 +465,9 @@ public class ShadowStorageManager {
     cacheQuotaBytesByUuid.clear();
     allocatableBytesByUuid.clear();
     isFileEncryptionSupported = true;
+    synchronized (ShadowStorageManager.class) {
+      primaryVolume = null;
+    }
   }
 
   @ForType(StorageManager.class)
