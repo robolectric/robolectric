@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Environment;
+import android.os.Process;
 import android.os.StatFs;
 import android.os.UserManager;
 import android.os.storage.StorageManager;
@@ -19,12 +20,15 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.annotation.concurrent.GuardedBy;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
@@ -48,11 +52,82 @@ public class ShadowStorageManager {
   private static final Map<UUID, Long> cacheQuotaBytesByUuid = new ConcurrentHashMap<>();
   private static final Map<UUID, Long> allocatableBytesByUuid = new ConcurrentHashMap<>();
 
+  @GuardedBy("ShadowStorageManager.class")
+  private static StorageVolume builtInPrimaryVolume;
+
+  @GuardedBy("ShadowStorageManager.class")
+  private static StorageVolume primaryVolume;
+
   @RealObject private StorageManager realStorageManager;
 
   @Implementation
   protected static StorageVolume[] getVolumeList(int userId, int flags) {
-    return storageVolumeList.toArray(new StorageVolume[0]);
+    return volumes().toArray(new StorageVolume[0]);
+  }
+
+  /**
+   * The primary volume, then the other volumes a test added with {@link #addStorageVolume}, as on a
+   * device, where the primary volume always comes first.
+   */
+  private static List<StorageVolume> volumes() {
+    StorageVolume primary = primaryVolume();
+    List<StorageVolume> volumes = new ArrayList<>(storageVolumeList.size() + 1);
+    volumes.add(primary);
+    for (StorageVolume volume : storageVolumeList) {
+      if (volume != primary) {
+        volumes.add(volume);
+      }
+    }
+    return Collections.unmodifiableList(volumes);
+  }
+
+  /**
+   * The primary volume set with {@link #setPrimaryStorageVolume}, else the first primary volume
+   * added with {@link #addStorageVolume}, else the device's built-in shared storage: a primary,
+   * emulated volume at {@link Environment#getExternalStorageDirectory()}, as every device has.
+   */
+  private static synchronized StorageVolume primaryVolume() {
+    if (primaryVolume != null) {
+      return primaryVolume;
+    }
+    for (StorageVolume volume : storageVolumeList) {
+      if (volume.isPrimary()) {
+        return volume;
+      }
+    }
+    if (builtInPrimaryVolume == null) {
+      builtInPrimaryVolume =
+          new StorageVolumeBuilder(
+                  "emulated;0",
+                  Environment.getExternalStorageDirectory(),
+                  "Internal shared storage",
+                  Process.myUserHandle(),
+                  Environment.MEDIA_MOUNTED)
+              .setIsPrimary(true)
+              .setIsEmulated(true)
+              .setIsRemovable(false)
+              .setMaxFileSize(0)
+              // As on a device, the built-in volume has no file system UUID, and its storage
+              // UUID is the default one.
+              .setFsUuid(null)
+              .setStorageUuid(
+                  RuntimeEnvironment.getApiLevel() >= O ? StorageManager.UUID_DEFAULT : null)
+              .build();
+    }
+    return builtInPrimaryVolume;
+  }
+
+  /**
+   * The volumes a test registered: a primary volume it set, then the volumes it added. The built-in
+   * primary volume is left out, as the default storage is resolved on its own.
+   */
+  private static synchronized List<StorageVolume> registeredVolumes() {
+    List<StorageVolume> volumes = new ArrayList<>(storageVolumeList.size() + 1);
+    if (primaryVolume != null) {
+      volumes.add(primaryVolume);
+    }
+    volumes.addAll(storageVolumeList);
+    return volumes;
   }
 
   /**
@@ -66,9 +141,11 @@ public class ShadowStorageManager {
   }
 
   /**
-   * Adds a {@link StorageVolume} to the list returned by {@link #getStorageVolumes()}.
+   * Adds a {@link StorageVolume} to the list returned by {@link #getStorageVolumes()}. A secondary
+   * volume, such as an SD card or a USB drive, comes after the primary volume. The first primary
+   * volume added replaces the built-in one, unless {@link #setPrimaryStorageVolume} set one.
    *
-   * @param storageVolume to add to list
+   * @param storageVolume the volume to add
    */
   public void addStorageVolume(StorageVolume storageVolume) {
     Objects.requireNonNull(storageVolume);
@@ -76,18 +153,46 @@ public class ShadowStorageManager {
   }
 
   /**
-   * Returns the storage volumes configured via {@link #addStorageVolume(StorageVolume)}.
+   * Replaces the primary volume, which by default is the device's built-in shared storage at {@link
+   * Environment#getExternalStorageDirectory()}. A device always has a primary volume; to model
+   * shared storage that is missing or unavailable, set one whose state is not {@link
+   * Environment#MEDIA_MOUNTED}, such as {@link Environment#MEDIA_UNMOUNTED} or {@link
+   * Environment#MEDIA_REMOVED}.
+   *
+   * @param storageVolume a primary volume
+   * @throws IllegalArgumentException if {@code storageVolume} is not primary
+   */
+  public void setPrimaryStorageVolume(StorageVolume storageVolume) {
+    Objects.requireNonNull(storageVolume);
+    if (!storageVolume.isPrimary()) {
+      throw new IllegalArgumentException(
+          "setPrimaryStorageVolume needs a primary volume; use addStorageVolume for others");
+    }
+    synchronized (ShadowStorageManager.class) {
+      primaryVolume = storageVolume;
+    }
+  }
+
+  /**
+   * Returns the primary volume, then the other volumes added with {@link
+   * #addStorageVolume(StorageVolume)}.
    *
    * @return StorageVolume list
    */
   @Implementation
   protected List<StorageVolume> getStorageVolumes() {
-    return storageVolumeList;
+    return volumes();
   }
 
-  /** Clears the storageVolumeList. */
+  /**
+   * Removes the volumes added with {@link #addStorageVolume} and restores the built-in primary
+   * volume.
+   */
   public void resetStorageVolumeList() {
     storageVolumeList.clear();
+    synchronized (ShadowStorageManager.class) {
+      primaryVolume = null;
+    }
   }
 
   /**
@@ -99,7 +204,7 @@ public class ShadowStorageManager {
    */
   @Implementation
   public StorageVolume getStorageVolume(File file) {
-    for (StorageVolume volume : storageVolumeList) {
+    for (StorageVolume volume : volumes()) {
       File volumeFile = volume.getPathFile();
       if (file.getAbsolutePath().startsWith(volumeFile.getAbsolutePath())) {
         return volume;
@@ -150,7 +255,7 @@ public class ShadowStorageManager {
 
     UUID matchedVolumeUuid = null;
     int matchedVolumeNameCount = -1;
-    for (StorageVolume volume : storageVolumeList) {
+    for (StorageVolume volume : registeredVolumes()) {
       File volumeFile = volume.getPathFile();
       if (volumeFile == null) {
         continue;
@@ -303,7 +408,7 @@ public class ShadowStorageManager {
   }
 
   private static StorageVolume findRegisteredVolume(UUID storageUuid) {
-    for (StorageVolume volume : storageVolumeList) {
+    for (StorageVolume volume : registeredVolumes()) {
       UUID convertedUuid = tryGetVolumeUuid(volume);
       if (convertedUuid == null) {
         continue;
@@ -423,6 +528,10 @@ public class ShadowStorageManager {
     cacheQuotaBytesByUuid.clear();
     allocatableBytesByUuid.clear();
     isFileEncryptionSupported = true;
+    synchronized (ShadowStorageManager.class) {
+      primaryVolume = null;
+      builtInPrimaryVolume = null;
+    }
   }
 
   @ForType(StorageManager.class)
