@@ -226,55 +226,10 @@ public class AndroidTestEnvironment implements TestEnvironment {
     }
 
     ConscryptMode.Mode conscryptMode = configuration.get(ConscryptMode.Mode.class);
-    Security.removeProvider(CONSCRYPT_PROVIDER);
-    Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
-    if (conscryptMode != ConscryptMode.Mode.OFF) {
-      if (Security.getProvider(CONSCRYPT_PROVIDER) == null) {
-        OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();
-        if (conscryptProvider == null) {
-          conscryptProvider = createConscryptProvider();
-          cachedConscryptProvider.set(conscryptProvider);
-        }
-        Security.insertProviderAt(conscryptProvider, 1);
-      }
-
-      HttpsURLConnection.setDefaultHostnameVerifier(
-          new HostnameVerifier() {
-            private final OkHostnameVerifier conscryptVerifier = OkHostnameVerifier.INSTANCE;
-
-            @Override
-            public boolean verify(String hostname, SSLSession session) {
-              try {
-                Certificate[] certificates = session.getPeerCertificates();
-                X509Certificate[] x509Certificates =
-                    Arrays.copyOf(certificates, certificates.length, X509Certificate[].class);
-                return conscryptVerifier.verify(x509Certificates, hostname, session);
-              } catch (SSLException e) {
-                return false;
-              }
-            }
-          });
-    }
-
-    if (conscryptMode != ConscryptMode.Mode.OFF) {
-      // Like Android, use Bouncy Castle for what Conscrypt does not implement, not the JDK's
-      // providers, which can behave differently, e.g. SunJCE only allows 8-byte PBE salts.
-      Security.insertProviderAt(bouncyCastleProvider(), 2);
-    } else {
-      Security.addProvider(bouncyCastleProvider());
-    }
-
-    // Like Android, install the AndroidKeyStore provider, which Robolectric backs with a software
-    // keystore2 daemon. Setting robolectric.enableAndroidKeyStore to false leaves the providers as
-    // they are, neither installing nor removing any.
-    if (Boolean.parseBoolean(System.getProperty("robolectric.enableAndroidKeyStore", "true"))) {
-      Security.removeProvider("AndroidKeyStore");
-      Security.removeProvider("AndroidKeyStoreBCWorkaround");
-      if (apiLevel >= S) {
-        AndroidKeyStoreProvider.install();
-        Security.getProvider("AndroidKeyStore")
-            .put("KeyStore.AndroidKeyStore", AndroidKeyStoreSpiOnJvm.class.getName());
-      }
+    // Setting robolectric.installSecurityProviders to false leaves the JCA providers exactly as
+    // they are, for environments that install and order their own.
+    if (Boolean.parseBoolean(System.getProperty("robolectric.installSecurityProviders", "true"))) {
+      installSecurityProviders(conscryptMode);
     }
 
     android.content.res.Configuration androidConfiguration =
@@ -358,6 +313,62 @@ public class AndroidTestEnvironment implements TestEnvironment {
     } catch (ExecutionException e) {
       Throwables.throwIfUnchecked(e.getCause());
       throw new IllegalStateException("Unable to create the Bouncy Castle provider", e.getCause());
+    }
+  }
+
+  /**
+   * Installs the JCA providers Android has, in Android's order: Conscrypt first, unless {@link
+   * ConscryptMode} is off, then Bouncy Castle, then the AndroidKeyStore providers on S and above.
+   */
+  private void installSecurityProviders(ConscryptMode.Mode conscryptMode) {
+    Security.removeProvider(CONSCRYPT_PROVIDER);
+    Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
+    if (conscryptMode != ConscryptMode.Mode.OFF) {
+      OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();
+      if (conscryptProvider == null) {
+        conscryptProvider = createConscryptProvider();
+        cachedConscryptProvider.set(conscryptProvider);
+      }
+      Security.insertProviderAt(conscryptProvider, 1);
+      // Like Android, use Bouncy Castle for what Conscrypt does not implement, not the JDK's
+      // providers, which can behave differently, e.g. SunJCE only allows 8-byte PBE salts.
+      Security.insertProviderAt(bouncyCastleProvider(), 2);
+      // The JDK's default hostname verifier rejects every host, whereas Android's default is
+      // OkHostnameVerifier, which checks the host name against the server certificate's subject
+      // alternative names. Conscrypt ships the same verifier, but behind its own interface that
+      // takes the peer certificates as an argument, so adapt it to javax.net.ssl.HostnameVerifier
+      // by reading them from the session. A session that has no verified peer certificates fails.
+      HttpsURLConnection.setDefaultHostnameVerifier(
+          new HostnameVerifier() {
+            private final OkHostnameVerifier conscryptVerifier = OkHostnameVerifier.INSTANCE;
+
+            @Override
+            public boolean verify(String hostname, SSLSession session) {
+              try {
+                Certificate[] certificates = session.getPeerCertificates();
+                X509Certificate[] x509Certificates =
+                    Arrays.copyOf(certificates, certificates.length, X509Certificate[].class);
+                return conscryptVerifier.verify(x509Certificates, hostname, session);
+              } catch (SSLException e) {
+                return false;
+              }
+            }
+          });
+    } else {
+      Security.addProvider(bouncyCastleProvider());
+    }
+
+    // Like Android, install the AndroidKeyStore provider, which Robolectric backs with a software
+    // keystore2 daemon. Setting robolectric.enableAndroidKeyStore to false leaves the providers as
+    // they are, neither installing nor removing any.
+    if (Boolean.parseBoolean(System.getProperty("robolectric.enableAndroidKeyStore", "true"))) {
+      Security.removeProvider("AndroidKeyStore");
+      Security.removeProvider("AndroidKeyStoreBCWorkaround");
+      if (apiLevel >= S) {
+        AndroidKeyStoreProvider.install();
+        Security.getProvider("AndroidKeyStore")
+            .put("KeyStore.AndroidKeyStore", AndroidKeyStoreSpiOnJvm.class.getName());
+      }
     }
   }
 
