@@ -20,7 +20,9 @@ import android.app.WindowConfiguration;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.Handler;
@@ -641,6 +643,22 @@ public class ActivityControllerTest {
   }
 
   @Test
+  @Config(minSdk = P, qualifiers = "w1280dp-h800dp-land-mdpi")
+  public void noArgsConfigurationChange_keepsTheActivitysWindow() {
+    ActivityController<Activity> windowController =
+        buildActivityInWindow(Activity.class, new Rect(0, 0, 640, 800)).setup();
+
+    RuntimeEnvironment.setQualifiers("+night");
+    windowController.configurationChange();
+
+    Configuration configuration = windowController.get().getResources().getConfiguration();
+    assertThat(configuration.screenWidthDp).isEqualTo(640);
+    assertThat(configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        .isEqualTo(Configuration.UI_MODE_NIGHT_YES);
+    assertThat(windowController.get().isInMultiWindowMode()).isTrue();
+  }
+
+  @Test
   @Config(qualifiers = "land")
   public void configurationChange_restoresTheme() {
     Configuration config =
@@ -882,6 +900,15 @@ public class ActivityControllerTest {
         .isEqualTo(newFontScale);
     assertThat(configController.get().getResources().getConfiguration().orientation)
         .isEqualTo(newOrientation);
+  }
+
+  private static <T extends Activity> ActivityController<T> buildActivityInWindow(
+      Class<T> activityClass, Rect bounds) {
+    shadowOf(ApplicationProvider.getApplicationContext().getPackageManager())
+        .setSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT, true);
+    ActivityOptions options = ActivityOptions.makeBasic().setLaunchBounds(bounds);
+    options.setLaunchWindowingMode(WindowConfiguration.WINDOWING_MODE_FREEFORM);
+    return Robolectric.buildActivity(activityClass, null, options.toBundle());
   }
 
   public static class MyActivity extends Activity {

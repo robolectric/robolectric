@@ -1,7 +1,9 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.O_MR1;
+import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
@@ -24,16 +26,21 @@ import android.app.Instrumentation;
 import android.app.LoadedApk;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
+import android.app.WindowConfiguration;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.LocusId;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.database.Cursor;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManagerGlobal;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Build.VERSION;
@@ -43,22 +50,29 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.OutcomeReceiver;
 import android.os.Parcel;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
+import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.util.SparseArray;
 import android.view.Display;
+import android.view.DisplayInfo;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import androidx.test.runner.lifecycle.Stage;
 import com.android.internal.app.IVoiceInteractor;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
@@ -72,6 +86,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.annotation.Resetter;
 import org.robolectric.fakes.RoboIntentSender;
 import org.robolectric.fakes.RoboMenuItem;
 import org.robolectric.fakes.RoboSplashScreen;
@@ -107,6 +122,63 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   private int streamType = -1;
   private boolean mIsTaskRoot = true;
   private Menu optionsMenu;
+  // The windows that activities left to enter fullscreen mode on their own request.
+  private static final Map<ActivityController<?>, FullscreenRestoreWindow>
+      fullscreenRestoreWindows = Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static final class FullscreenRestoreWindow {
+    final int windowingMode;
+    @Nullable final Rect bounds;
+    final boolean splitScreen;
+    final boolean splitScreenTopOrLeft;
+    @Nullable final Rational pipAspectRatio;
+
+    private FullscreenRestoreWindow(
+        int windowingMode,
+        @Nullable Rect bounds,
+        boolean splitScreen,
+        boolean splitScreenTopOrLeft,
+        @Nullable Rational pipAspectRatio) {
+      this.windowingMode = windowingMode;
+      this.bounds = bounds;
+      this.splitScreen = splitScreen;
+      this.splitScreenTopOrLeft = splitScreenTopOrLeft;
+      this.pipAspectRatio = pipAspectRatio;
+    }
+
+    static FullscreenRestoreWindow forSplitScreen(boolean topOrLeft) {
+      return new FullscreenRestoreWindow(
+          WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW,
+          /* bounds= */ null,
+          /* splitScreen= */ true,
+          topOrLeft,
+          /* pipAspectRatio= */ null);
+    }
+
+    static FullscreenRestoreWindow forPictureInPicture(@Nullable Rational aspectRatio) {
+      return new FullscreenRestoreWindow(
+          WindowConfiguration.WINDOWING_MODE_PINNED,
+          /* bounds= */ null,
+          /* splitScreen= */ false,
+          /* splitScreenTopOrLeft= */ false,
+          aspectRatio);
+    }
+
+    static FullscreenRestoreWindow forBounds(int windowingMode, Rect bounds) {
+      return new FullscreenRestoreWindow(
+          windowingMode,
+          new Rect(bounds),
+          /* splitScreen= */ false,
+          /* splitScreenTopOrLeft= */ false,
+          /* pipAspectRatio= */ null);
+    }
+  }
+
+  @Resetter
+  public static void resetFullscreenRestoreWindows() {
+    fullscreenRestoreWindows.clear();
+  }
+
   private ComponentName callingActivity;
   private PermissionsRequest lastRequestedPermission;
   private ActivityController controller;
@@ -116,6 +188,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   private boolean hasReportedFullyDrawn = false;
   private boolean isInPictureInPictureMode = false;
   @Nullable private PictureInPictureParams pictureInPictureParams;
+  private boolean isTopResumedActivity = false;
+  // Whether the activity was launched into a window of its own, and hasn't taken the focus yet.
+  private boolean launchedInWindow = false;
   private Object splashScreen = null;
   private boolean showWhenLocked = false;
   private boolean turnScreenOn = false;
@@ -193,8 +268,59 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     //  static (i.e. global) state instead of instance state. For now enable only when the display
     //  is requested to a non-default display which requires a separate context to function
     //  properly.
+    int launchDisplayId =
+        displayId == Display.INVALID_DISPLAY ? Display.DEFAULT_DISPLAY : displayId;
+    // An activity started adjacent to another launches in the other half of split screen.
+    Configuration adjacentLaunchOverrideConfig =
+        overrideConfig == null
+            ? Shadow.<ShadowInstrumentation>extract(instrumentation)
+                .takeAdjacentLaunchOverrideConfiguration(
+                    baseContext, intent, activityInfo, launchDisplayId)
+            : null;
+    if (adjacentLaunchOverrideConfig != null) {
+      WindowConfigurations.setSplitScreen(
+          realActivity,
+          WindowConfigurations.isInTopOrLeftOfSplitScreen(adjacentLaunchOverrideConfig));
+    }
+    // An activity that can't be in multi-window mode fills its display, whatever bounds it is
+    // launched with.
+    Configuration launchWindowOverrideConfig =
+        overrideConfig == null
+                && adjacentLaunchOverrideConfig == null
+                && WindowConfigurations.supportsMultiWindow(
+                    baseContext, activityInfo, launchDisplayId)
+            ? getLaunchWindowOverrideConfiguration(
+                baseContext, launchDisplayId, activityOptions, activityInfo)
+            : null;
+    // An activity that fills its display launches in the orientation it declares: its display
+    // rotates, or it is letterboxed on a display that ignores orientation requests.
+    requestedOrientation = activityInfo.screenOrientation;
+    Configuration letterboxOverrideConfig = null;
+    if (overrideConfig == null
+        && launchWindowOverrideConfig == null
+        && adjacentLaunchOverrideConfig == null) {
+      letterboxOverrideConfig =
+          WindowConfigurations.getLetterboxOverrideConfiguration(
+              packageManager,
+              application.getApplicationInfo(),
+              componentName,
+              requestedOrientation,
+              launchDisplayId);
+      if (letterboxOverrideConfig == null) {
+        rotateDisplayToRequestedOrientation(
+            launchDisplayId, packageManager, application.getApplicationInfo(), componentName);
+      }
+    }
+    boolean hasOverrideWindowBounds =
+        overrideConfig != null
+            && WindowConfigurations.getWindowBounds(launchDisplayId, overrideConfig) != null;
+    Configuration activityOverrideConfig = null;
     if ((Boolean.getBoolean("robolectric.createActivityContexts")
-            || (displayId != Display.DEFAULT_DISPLAY && displayId != Display.INVALID_DISPLAY))
+            || (displayId != Display.DEFAULT_DISPLAY && displayId != Display.INVALID_DISPLAY)
+            || hasOverrideWindowBounds
+            || launchWindowOverrideConfig != null
+            || adjacentLaunchOverrideConfig != null
+            || letterboxOverrideConfig != null)
         && RuntimeEnvironment.getApiLevel() >= O) {
       LoadedApk loadedApk =
           activityThread.getPackageInfo(
@@ -202,11 +328,18 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       LoadedApkReflector loadedApkReflector = reflector(LoadedApkReflector.class, loadedApk);
       loadedApkReflector.setResources(application.getResources());
       loadedApkReflector.setApplication(application);
-      // An activity on another display uses that display's configuration.
-      Configuration activityOverrideConfig =
+      // The window manager gives an activity the configuration of its window: a window of its own,
+      // such as a freeform window, or one filling the display it is on.
+      activityOverrideConfig =
           overrideConfig != null
               ? overrideConfig
-              : WindowConfigurations.getDisplayOverrideConfiguration(displayId);
+              : adjacentLaunchOverrideConfig != null
+                  ? adjacentLaunchOverrideConfig
+                  : launchWindowOverrideConfig != null
+                      ? launchWindowOverrideConfig
+                      : letterboxOverrideConfig != null
+                          ? letterboxOverrideConfig
+                          : WindowConfigurations.getDisplayOverrideConfiguration(displayId);
       activityContext =
           reflector(ContextImplReflector.class)
               .createActivityContext(
@@ -240,15 +373,25 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
             token,
             activityTitle,
             lastNonConfigurationInstances);
-    // Activity#attach records the global configuration, but an activity on another display has
-    // that display's configuration. Configuration the app applies to itself, such as AppCompat's
-    // local night mode, is not part of it.
-    Configuration displayOverrideConfig =
-        WindowConfigurations.getDisplayOverrideConfiguration(displayId);
-    if (activityContext != baseContext && displayOverrideConfig != null) {
-      reflector(ActivityReflector.class, realActivity)
-          .getCurrentConfig()
-          .updateFrom(displayOverrideConfig);
+    if (activityContext != baseContext) {
+      // Activity#attach records the global configuration, but the activity's own context can have
+      // another one, such as that of its window or display. Configuration the app applies to
+      // itself, such as AppCompat's local night mode, is not part of it.
+      if (activityOverrideConfig != null) {
+        reflector(ActivityReflector.class, realActivity)
+            .getCurrentConfig()
+            .updateFrom(activityOverrideConfig);
+      }
+      Configuration activityConfig = activityContext.getResources().getConfiguration();
+      if (WindowConfigurations.isInMultiWindowMode(activityConfig)) {
+        inMultiWindowMode = true;
+      }
+      if (WindowConfigurations.isInPictureInPictureMode(activityConfig)) {
+        isInPictureInPictureMode = true;
+      }
+      launchedInWindow =
+          overrideConfig == null
+              && (launchWindowOverrideConfig != null || adjacentLaunchOverrideConfig != null);
     }
 
     int theme = activityInfo.getThemeResource();
@@ -478,7 +621,69 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       getParent().setRequestedOrientation(requestedOrientation);
     } else {
       this.requestedOrientation = requestedOrientation;
+      // As the window manager does, apply the request once the activity's current work is done.
+      if (controller != null && ShadowLooper.looperMode() != LooperMode.Mode.LEGACY) {
+        new Handler(Looper.getMainLooper()).post(this::applyRequestedOrientation);
+      }
     }
+  }
+
+  /**
+   * Applies the orientation the activity requests, as the window manager does: an activity that
+   * fills its display rotates it, or is letterboxed if the display ignores orientation requests.
+   * The request is ignored in multi-window mode, and on a large screen for an app that is
+   * universally resizeable.
+   */
+  void applyRequestedOrientation() {
+    if (controller == null
+        || controller.get() != realActivity
+        || realActivity.isFinishing()
+        || realActivity.isDestroyed()
+        || WindowConfigurations.isInMultiWindowMode(
+            realActivity.getResources().getConfiguration())) {
+      return;
+    }
+    int displayId = getDisplayId();
+    PackageManager packageManager = realActivity.getPackageManager();
+    ApplicationInfo applicationInfo = realActivity.getApplicationInfo();
+    ComponentName componentName = realActivity.getComponentName();
+    if (WindowConfigurations.isIgnoringOrientationRequest(displayId)
+        || WindowConfigurations.isUniversalResizeable(
+            packageManager, applicationInfo, componentName, displayId)) {
+      // The activity's letterbox, if it has one, changes instead of the display.
+      DisplayChanges.changeConfigurationIfNeeded(realActivity);
+    } else if (rotateDisplayToRequestedOrientation(
+            displayId, packageManager, applicationInfo, componentName)
+        && controller.get() == realActivity) {
+      DisplayChanges.changeConfigurationIfNeeded(realActivity);
+    }
+  }
+
+  /** Rotates the display to the orientation the activity requests, and returns whether it did. */
+  private boolean rotateDisplayToRequestedOrientation(
+      int displayId,
+      PackageManager packageManager,
+      ApplicationInfo applicationInfo,
+      ComponentName componentName) {
+    int orientation = WindowConfigurations.getFixedOrientation(requestedOrientation);
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (orientation == Configuration.ORIENTATION_UNDEFINED
+        || displayInfo == null
+        || (orientation == Configuration.ORIENTATION_PORTRAIT)
+            == (displayInfo.logicalHeight >= displayInfo.logicalWidth)
+        || WindowConfigurations.isIgnoringOrientationRequest(displayId)
+        || WindowConfigurations.isUniversalResizeable(
+            packageManager, applicationInfo, componentName, displayId)) {
+      return false;
+    }
+    String qualifiers = orientation == Configuration.ORIENTATION_PORTRAIT ? "+port" : "+land";
+    if (displayId == Display.DEFAULT_DISPLAY) {
+      RuntimeEnvironment.setQualifiers(qualifiers);
+    } else {
+      // The activities on the display receive the change as on a device.
+      ShadowDisplayManager.changeDisplay(displayId, qualifiers);
+    }
+    return true;
   }
 
   @Implementation
@@ -705,6 +910,109 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   @Nullable
   ActivityController<?> getController() {
     return controller;
+  }
+
+  @Implementation(minSdk = Q)
+  protected void performTopResumedActivityChanged(boolean isTopResumedActivity, String reason) {
+    if (isTopResumedActivity) {
+      takeFocusIfLaunchedInWindow();
+    }
+    this.isTopResumedActivity = isTopResumedActivity;
+    reflector(DirectActivityReflector.class, realActivity)
+        .performTopResumedActivityChanged(isTopResumedActivity, reason);
+  }
+
+  /**
+   * Takes focus from other activities when this activity was launched into a window of its own (or
+   * over an existing multi-window activity). Invoked on Q+ via {@link
+   * #performTopResumedActivityChanged} and on P via {@link ActivityController#topActivityResumed}.
+   */
+  void takeFocusIfLaunchedInWindow() {
+    if (launchedInWindow) {
+      launchedInWindow = false;
+      takeFocusFromOtherActivities();
+      ShadowWindowManagerGlobal.bringWindowToFront(
+          reflector(ActivityReflector.class, realActivity).getToken());
+    } else if (hasOtherMultiWindowActivity()) {
+      takeFocusFromOtherActivities();
+    }
+  }
+
+  private boolean hasOtherMultiWindowActivity() {
+    for (Activity activity : LiveActivities.get()) {
+      if (activity != realActivity
+          && WindowConfigurations.isInMultiWindowMode(activity.getResources().getConfiguration())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Moves the focus to this activity if it shares the screen with others, as touching its window
+   * does on a device.
+   */
+  void onTouched() {
+    if (controller != null
+        && realActivity.isResumed()
+        && WindowConfigurations.isInMultiWindowMode(
+            realActivity.getResources().getConfiguration())) {
+      takeFocus();
+    }
+  }
+
+  /**
+   * Makes the activity leave split screen as when the user drags the divider to an edge: it fills
+   * its display, and is stopped if it is on the side that is dismissed, or takes the focus.
+   */
+  void leaveSplitScreen(boolean dismissed) {
+    if (controller == null) {
+      return;
+    }
+    WindowConfigurations.clearSplitScreen(realActivity);
+    changeWindow(null);
+    Activity activity = (Activity) controller.get();
+    if (!activity.isResumed()) {
+      return;
+    }
+    if (dismissed) {
+      controller.topActivityResumed(false).pause().stop();
+    } else {
+      Shadow.<ShadowActivity>extract(activity).takeFocus();
+    }
+  }
+
+  /** Makes the activity the top resumed one, with the focused window, instead of the others. */
+  private void takeFocus() {
+    takeFocusFromOtherActivities();
+    ShadowWindowManagerGlobal.bringWindowToFront(
+        reflector(ActivityReflector.class, realActivity).getToken());
+    if (!isTopResumedActivity) {
+      controller.topActivityResumed(true);
+    }
+    if (hasAttachedWindow(realActivity) && !hasWindowFocus(realActivity)) {
+      controller.windowFocusChanged(true);
+    }
+  }
+
+  private void takeFocusFromOtherActivities() {
+    for (Activity activity : LiveActivities.get()) {
+      ShadowActivity shadowActivity = Shadow.extract(activity);
+      if (activity == realActivity || shadowActivity.controller == null) {
+        continue;
+      }
+      if (shadowActivity.isTopResumedActivity) {
+        shadowActivity.controller.topActivityResumed(false);
+      }
+      if (hasWindowFocus(activity)) {
+        shadowActivity.controller.windowFocusChanged(false);
+      }
+    }
+  }
+
+  private static boolean hasWindowFocus(Activity activity) {
+    View decorView = activity.getWindow().peekDecorView();
+    return decorView != null && decorView.hasWindowFocus();
   }
 
   /** Sets if startIntentSenderForRequestCode will throw an IntentSender.SendIntentException. */
@@ -953,6 +1261,185 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     inMultiWindowMode = value;
   }
 
+  /** Changes state of {@link #isInPictureInPictureMode} method. */
+  public void setInPictureInPictureMode(boolean value) {
+    isInPictureInPictureMode = value;
+  }
+
+  /**
+   * Puts the activity in a freeform window with the given bounds on its display, as when the user
+   * moves or resizes it, or makes its window fill the display if the bounds are null.
+   *
+   * <p>As on a device, the activity receives {@link Activity#onMultiWindowModeChanged} if it enters
+   * or leaves multi-window mode, and the configuration change for its new window, or is recreated
+   * if it doesn't handle the change. An activity that shares the application's context, as one
+   * launched without {@link ActivityOptions#setLaunchBounds} does, can only enter a window by being
+   * recreated. Requires P or later.
+   *
+   * @throws IllegalStateException if the window manager wouldn't put the activity in a freeform
+   *     window: it isn't resizeable, and isn't on a large screen on S or later.
+   */
+  public void setWindowBounds(@Nullable Rect bounds) {
+    if (bounds == null || RuntimeEnvironment.getApiLevel() < P) {
+      if (RuntimeEnvironment.getApiLevel() >= P && controller != null) {
+        WindowConfigurations.clearSplitScreen(realActivity);
+      }
+      changeWindow(null);
+      return;
+    }
+    int displayId = getDisplayId();
+    ActivityInfo activityInfo = lookUpActivityInfo();
+    if (!WindowConfigurations.supportsMultiWindow(realActivity, activityInfo, displayId)) {
+      throw new IllegalStateException(
+          "The activity can't be in a freeform window on this display: it isn't resizeable, or its"
+              + " minimal size doesn't fit");
+    }
+    if (controller != null) {
+      WindowConfigurations.clearSplitScreen(realActivity);
+    }
+    changeWindow(
+        WindowConfigurations.getFreeformOverrideConfiguration(displayId, bounds, activityInfo));
+  }
+
+  /**
+   * Puts the activity in the system's split screen, as when the user picks it for split screen: in
+   * the top or left half of its display, or in the other half if another activity is there. It
+   * keeps its half, recomputed when the display changes, until {@link #setWindowBounds} changes its
+   * window.
+   *
+   * <p>As on a device, an activity it starts with {@link Intent#FLAG_ACTIVITY_LAUNCH_ADJACENT}
+   * launches in the other half, and {@link ShadowDisplayManager#setSplitScreenDividerPosition}
+   * moves the divider between them. The activity receives the change as {@link #setWindowBounds}
+   * describes. Requires P or later.
+   *
+   * @throws IllegalStateException if the window manager wouldn't put the activity in split screen:
+   *     it isn't resizeable and isn't on a large screen on S or later, or its minimal size doesn't
+   *     fit in its half of a display that respects it.
+   */
+  public void enterSplitScreen() {
+    int displayId = getDisplayId();
+    boolean topOrLeftIsTaken = false;
+    for (Activity activity : LiveActivities.get()) {
+      if (activity != realActivity
+          && activity.getWindowManager().getDefaultDisplay().getDisplayId() == displayId
+          && WindowConfigurations.isInTopOrLeftOfSplitScreen(activity)) {
+        topOrLeftIsTaken = true;
+      }
+    }
+    boolean topOrLeft = !topOrLeftIsTaken;
+    if (RuntimeEnvironment.getApiLevel() >= P
+        && !WindowConfigurations.supportsSplitScreen(
+            realActivity, lookUpActivityInfo(), displayId)) {
+      throw new IllegalStateException(
+          "The activity can't be in split screen on this display: it isn't resizeable, or its"
+              + " minimal size doesn't fit");
+    }
+    if (RuntimeEnvironment.getApiLevel() >= P && controller != null) {
+      WindowConfigurations.setSplitScreen(realActivity, topOrLeft);
+    }
+    changeWindow(WindowConfigurations.getSplitScreenOverrideConfiguration(displayId, topOrLeft));
+  }
+
+  @Nullable
+  private static Configuration getLaunchWindowOverrideConfiguration(
+      Context baseContext,
+      int displayId,
+      @Nullable Bundle activityOptions,
+      ActivityInfo activityInfo) {
+    if (activityOptions == null || RuntimeEnvironment.getApiLevel() < P) {
+      return null;
+    }
+    ActivityOptions options = ActivityOptions.fromBundle(activityOptions);
+    Rect launchBounds = options.getLaunchBounds();
+    if (launchBounds == null || launchBounds.isEmpty()) {
+      return null;
+    }
+    int launchWindowingMode = options.getLaunchWindowingMode();
+    if (launchWindowingMode == WindowConfiguration.WINDOWING_MODE_FULLSCREEN) {
+      return null;
+    }
+    if (launchWindowingMode == WindowConfiguration.WINDOWING_MODE_UNDEFINED) {
+      if (!WindowConfigurations.isFreeformDisplayArea(baseContext, displayId)) {
+        return null;
+      }
+      launchWindowingMode = WindowConfiguration.WINDOWING_MODE_FREEFORM;
+    } else if (launchWindowingMode == WindowConfiguration.WINDOWING_MODE_FREEFORM
+        && !WindowConfigurations.supportsFreeformWindowManagement(baseContext, displayId)) {
+      return null;
+    }
+    if (launchWindowingMode == WindowConfiguration.WINDOWING_MODE_FREEFORM) {
+      return WindowConfigurations.getFreeformOverrideConfiguration(
+          displayId, launchBounds, activityInfo);
+    }
+    return WindowConfigurations.getWindowOverrideConfiguration(
+        displayId, launchBounds, launchWindowingMode);
+  }
+
+  private ActivityInfo lookUpActivityInfo() {
+    try {
+      return realActivity
+          .getPackageManager()
+          .getActivityInfo(realActivity.getComponentName(), /* flags= */ 0);
+    } catch (NameNotFoundException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private void changeWindow(@Nullable Configuration windowOverrideConfig) {
+    if (RuntimeEnvironment.getApiLevel() < P) {
+      throw new IllegalStateException("Windows of their own require P or later");
+    }
+    if (controller == null) {
+      throw new IllegalStateException("The activity was not started by an ActivityController");
+    }
+    fullscreenRestoreWindows.remove(controller);
+    int displayId = getDisplayId();
+    Resources applicationResources = realActivity.getApplicationContext().getResources();
+    Configuration configuration =
+        new Configuration(
+            WindowConfigurations.getDisplayConfiguration(
+                displayId, applicationResources.getConfiguration()));
+    DisplayMetrics displayMetrics =
+        WindowConfigurations.getDisplayMetrics(displayId, applicationResources.getDisplayMetrics());
+    if (windowOverrideConfig != null) {
+      configuration.updateFrom(windowOverrideConfig);
+      displayMetrics =
+          WindowConfigurations.getWindowMetrics(
+              displayMetrics, windowOverrideConfig.windowConfiguration.getBounds());
+    } else {
+      configuration.windowConfiguration.setWindowingMode(
+          WindowConfiguration.WINDOWING_MODE_FULLSCREEN);
+    }
+    boolean wasInPictureInPictureMode =
+        WindowConfigurations.isInPictureInPictureMode(
+            realActivity.getResources().getConfiguration());
+    controller.configurationChange(configuration, displayMetrics);
+    Activity activity = (Activity) controller.get();
+    boolean isInPictureInPictureMode = WindowConfigurations.isInPictureInPictureMode(configuration);
+    Shadow.<ShadowActivity>extract(activity).isInPictureInPictureMode = isInPictureInPictureMode;
+    // As on a device, an activity is paused in picture-in-picture mode, and resumed when it leaves.
+    if (isInPictureInPictureMode && activity.isResumed()) {
+      controller.topActivityResumed(false);
+      if (hasAttachedWindow(activity)) {
+        controller.windowFocusChanged(false);
+      }
+      controller.pause();
+    } else if (wasInPictureInPictureMode && !isInPictureInPictureMode) {
+      if (!activity.isResumed()) {
+        controller.resume();
+      }
+      Shadow.<ShadowActivity>extract(activity).takeFocus();
+    }
+  }
+
+  private static boolean hasAttachedWindow(Activity activity) {
+    return reflector(ActivityReflector.class, activity).getWindowAdded();
+  }
+
+  private int getDisplayId() {
+    return realActivity.getWindowManager().getDefaultDisplay().getDisplayId();
+  }
+
   @Implementation
   protected boolean isInMultiWindowMode() {
     return inMultiWindowMode;
@@ -965,23 +1452,107 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
 
   @Implementation
   protected void enterPictureInPictureMode() {
-    isInPictureInPictureMode = true;
+    if (!deviceAllowsPictureInPictureMode()) {
+      return;
+    }
+    ensureCanEnterPictureInPicture();
+    Rational aspectRatio =
+        pictureInPictureParams != null
+            ? ReflectionHelpers.getField(pictureInPictureParams, "mAspectRatio")
+            : null;
+    enterPictureInPictureMode(aspectRatio);
   }
 
   @Implementation(minSdk = O)
   protected boolean enterPictureInPictureMode(PictureInPictureParams params) {
+    if (!deviceAllowsPictureInPictureMode()) {
+      return false;
+    }
+    if (params == null) {
+      throw new IllegalArgumentException("Expected non-null picture-in-picture params");
+    }
+    ensureCanEnterPictureInPicture();
+    WindowConfigurations.validatePictureInPictureAspectRatio(
+        ReflectionHelpers.getField(params, "mAspectRatio"));
     recordPictureInPictureParams(params);
-    isInPictureInPictureMode = true;
+    enterPictureInPictureMode(
+        (Rational) ReflectionHelpers.getField(pictureInPictureParams, "mAspectRatio"));
     return true;
+  }
+
+  private static boolean deviceAllowsPictureInPictureMode() {
+    return !Boolean.FALSE.equals(
+        ShadowPackageManager.systemFeatureList.get(PackageManager.FEATURE_PICTURE_IN_PICTURE));
+  }
+
+  private void ensureCanEnterPictureInPicture() {
+    Stage stage = LiveActivities.getStage(realActivity);
+    if (realActivity.isDestroyed()
+        || (stage != null && stage != Stage.RESUMED && stage != Stage.PAUSED)) {
+      throw new IllegalStateException("Activity must be resumed to enter picture-in-picture");
+    }
+  }
+
+  /**
+   * Puts the activity in picture-in-picture mode. As the window manager does, once the activity's
+   * current work is done it gets a pinned window, receives {@link
+   * Activity#onPictureInPictureModeChanged} and is paused. {@link #setWindowBounds} with null
+   * bounds makes its window fill the display again, as when the user expands it.
+   */
+  private void enterPictureInPictureMode(@Nullable Rational aspectRatio) {
+    isInPictureInPictureMode = true;
+    if (controller != null
+        && RuntimeEnvironment.getApiLevel() >= P
+        && ShadowLooper.looperMode() != LooperMode.Mode.LEGACY) {
+      new Handler(Looper.getMainLooper())
+          .post(() -> {
+            if (isInPictureInPictureMode
+                && controller.get() == realActivity
+                && !realActivity.isFinishing()
+                && !realActivity.isDestroyed()) {
+              changeWindow(
+                  WindowConfigurations.getPictureInPictureOverrideConfiguration(
+                      getDisplayId(), aspectRatio));
+            }
+          });
+    }
   }
 
   /**
    * Records the params, which the framework passes to the system server, so a test can read them
-   * back with {@link #getPictureInPictureParams()}.
+   * back with {@link #getPictureInPictureParams()}. If the activity is already in
+   * picture-in-picture mode and the aspect ratio changed, resizes its pinned window.
    */
   @Filter(order = Order.AFTER, minSdk = O)
   protected void setPictureInPictureParams(PictureInPictureParams params) {
+    if (!deviceAllowsPictureInPictureMode()) {
+      return;
+    }
+    if (params == null) {
+      throw new IllegalArgumentException("Expected non-null picture-in-picture params");
+    }
+    Rational requestedAspectRatio = ReflectionHelpers.getField(params, "mAspectRatio");
+    WindowConfigurations.validatePictureInPictureAspectRatio(requestedAspectRatio);
     recordPictureInPictureParams(params);
+    if (requestedAspectRatio != null
+        && controller != null
+        && RuntimeEnvironment.getApiLevel() >= P
+        && ShadowLooper.looperMode() != LooperMode.Mode.LEGACY
+        && WindowConfigurations.isInPictureInPictureMode(
+            realActivity.getResources().getConfiguration())) {
+      new Handler(Looper.getMainLooper())
+          .post(() -> {
+            if (controller.get() == realActivity
+                && !realActivity.isFinishing()
+                && !realActivity.isDestroyed()
+                && WindowConfigurations.isInPictureInPictureMode(
+                    realActivity.getResources().getConfiguration())) {
+              changeWindow(
+                  WindowConfigurations.getPictureInPictureOverrideConfiguration(
+                      getDisplayId(), requestedAspectRatio));
+            }
+          });
+    }
   }
 
   /** Merges the params into the activity's, as the system server does. */
@@ -1000,6 +1571,199 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   @Nullable
   public PictureInPictureParams getPictureInPictureParams() {
     return pictureInPictureParams;
+  }
+
+  /**
+   * Makes the activity leave its freeform window (or split screen on V, or PiP on V+) to fill its
+   * display, or restores the window it left that way, if the window manager of the SDK would. On
+   * U–Baklava, early windowing-mode checks fail synchronously as in {@code
+   * FullscreenRequestHandler}; otherwise the callback and window change run on the main looper.
+   */
+  @Implementation(minSdk = UPSIDE_DOWN_CAKE)
+  @SuppressWarnings("unchecked")
+  protected void requestFullscreenMode(
+      int request, @Nullable @ClassName("android.os.OutcomeReceiver") Object approvalCallback) {
+    if (controller == null) {
+      reflector(DirectActivityReflector.class, realActivity)
+          .requestFullscreenMode(request, approvalCallback);
+      return;
+    }
+    int apiLevel = RuntimeEnvironment.getApiLevel();
+    if (apiLevel <= BAKLAVA) {
+      String earlyError = getEarlyFullscreenRequestError(request);
+      if (earlyError != null) {
+        if (approvalCallback != null) {
+          ((OutcomeReceiver<Void, Throwable>) approvalCallback)
+              .onError(new IllegalStateException(earlyError));
+        }
+        return;
+      }
+    }
+    // The activity can be recreated before its request is handled.
+    new Handler(Looper.getMainLooper())
+        .post(() ->
+            Shadow.<ShadowActivity>extract(controller.get())
+                .handleFullscreenRequest(request, approvalCallback));
+  }
+
+  /**
+   * Mirrors {@code FullscreenRequestHandler#earlyCheckRequestMatchesWindowingMode} on U–Baklava,
+   * which validates the request against the activity's current windowing mode synchronously before
+   * sending an IPC to the system server.
+   */
+  @Nullable
+  private String getEarlyFullscreenRequestError(int request) {
+    Configuration configuration = realActivity.getResources().getConfiguration();
+    int windowingMode = configuration.windowConfiguration.getWindowingMode();
+    int apiLevel = RuntimeEnvironment.getApiLevel();
+    if (request == Activity.FULLSCREEN_MODE_REQUEST_EXIT) {
+      if (WindowConfigurations.isInMultiWindowMode(configuration)) {
+        return "The window is not in fullscreen by calling the requestFullscreenMode API before,"
+            + " such that cannot be restored.";
+      }
+      return null;
+    }
+    if (request == Activity.FULLSCREEN_MODE_REQUEST_ENTER) {
+      if (apiLevel == UPSIDE_DOWN_CAKE
+          && windowingMode != WindowConfiguration.WINDOWING_MODE_FREEFORM) {
+        return "The window is not a freeform window, the request to get into fullscreen cannot be"
+            + " approved.";
+      }
+      if (apiLevel == BAKLAVA
+          && windowingMode != WindowConfiguration.WINDOWING_MODE_FREEFORM
+          && windowingMode != WindowConfiguration.WINDOWING_MODE_PINNED) {
+        return "The window is already fully expanded.";
+      }
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private void handleFullscreenRequest(int request, @Nullable Object approvalCallback) {
+    if (realActivity.isDestroyed()) {
+      return;
+    }
+    OutcomeReceiver<Void, Throwable> callback = (OutcomeReceiver<Void, Throwable>) approvalCallback;
+    String error = getFullscreenRequestError(request);
+    if (error != null) {
+      if (callback != null) {
+        callback.onError(new IllegalStateException(error));
+      }
+      return;
+    }
+    if (callback != null) {
+      callback.onResult(null);
+    }
+    if (request == Activity.FULLSCREEN_MODE_REQUEST_ENTER) {
+      Configuration configuration = realActivity.getResources().getConfiguration();
+      FullscreenRestoreWindow restoreWindow = null;
+      if (WindowConfigurations.isInFreeformWindow(configuration)) {
+        restoreWindow =
+            FullscreenRestoreWindow.forBounds(
+                WindowConfiguration.WINDOWING_MODE_FREEFORM,
+                configuration.windowConfiguration.getBounds());
+        changeWindow(null);
+      } else if (WindowConfigurations.isInPictureInPictureMode(configuration)) {
+        Rational aspectRatio =
+            pictureInPictureParams != null
+                ? ReflectionHelpers.getField(pictureInPictureParams, "mAspectRatio")
+                : null;
+        if (aspectRatio == null) {
+          Rect bounds = configuration.windowConfiguration.getBounds();
+          aspectRatio = new Rational(bounds.width(), bounds.height());
+        }
+        restoreWindow = FullscreenRestoreWindow.forPictureInPicture(aspectRatio);
+        changeWindow(null);
+      } else if (WindowConfigurations.isInSplitScreen(realActivity)) {
+        boolean topOrLeft = WindowConfigurations.isInTopOrLeftOfSplitScreen(realActivity);
+        restoreWindow = FullscreenRestoreWindow.forSplitScreen(topOrLeft);
+        WindowConfigurations.clearSplitScreen(realActivity);
+        changeWindow(null);
+      } else if (WindowConfigurations.isInMultiWindowMode(configuration)) {
+        restoreWindow =
+            FullscreenRestoreWindow.forBounds(
+                configuration.windowConfiguration.getWindowingMode(),
+                configuration.windowConfiguration.getBounds());
+        changeWindow(null);
+      }
+      if (restoreWindow != null) {
+        fullscreenRestoreWindows.put(controller, restoreWindow);
+      }
+    } else {
+      FullscreenRestoreWindow restoreWindow = fullscreenRestoreWindows.remove(controller);
+      if (restoreWindow != null) {
+        restoreFromFullscreen(restoreWindow);
+      }
+    }
+  }
+
+  private void restoreFromFullscreen(FullscreenRestoreWindow restoreWindow) {
+    int displayId = getDisplayId();
+    Configuration overrideConfig;
+    if (restoreWindow.splitScreen) {
+      WindowConfigurations.setSplitScreen(realActivity, restoreWindow.splitScreenTopOrLeft);
+      overrideConfig =
+          WindowConfigurations.getSplitScreenOverrideConfiguration(
+              displayId, restoreWindow.splitScreenTopOrLeft);
+    } else if (restoreWindow.windowingMode == WindowConfiguration.WINDOWING_MODE_PINNED) {
+      overrideConfig =
+          WindowConfigurations.getPictureInPictureOverrideConfiguration(
+              displayId, restoreWindow.pipAspectRatio);
+    } else if (restoreWindow.windowingMode == WindowConfiguration.WINDOWING_MODE_FREEFORM) {
+      overrideConfig =
+          WindowConfigurations.getFreeformOverrideConfiguration(
+              displayId, restoreWindow.bounds, lookUpActivityInfo());
+    } else {
+      overrideConfig =
+          WindowConfigurations.getWindowOverrideConfiguration(
+              displayId, restoreWindow.bounds, restoreWindow.windowingMode);
+    }
+    changeWindow(overrideConfig);
+  }
+
+  /**
+   * Returns why the window manager of the SDK rejects the activity's request to enter or exit
+   * fullscreen mode, or null if it approves it.
+   */
+  @Nullable
+  private String getFullscreenRequestError(int request) {
+    if (request != Activity.FULLSCREEN_MODE_REQUEST_ENTER
+        && request != Activity.FULLSCREEN_MODE_REQUEST_EXIT) {
+      return "Unknown fullscreen mode request: " + request;
+    }
+    Configuration configuration = realActivity.getResources().getConfiguration();
+    int apiLevel = RuntimeEnvironment.getApiLevel();
+    boolean isInFreeformWindow = WindowConfigurations.isInFreeformWindow(configuration);
+    boolean isInPictureInPictureMode = WindowConfigurations.isInPictureInPictureMode(configuration);
+    String notInFullscreenWithHistory =
+        "The window is not in fullscreen by calling the requestFullscreenMode API before, such"
+            + " that cannot be restored.";
+    if (request == Activity.FULLSCREEN_MODE_REQUEST_ENTER) {
+      if (apiLevel == UPSIDE_DOWN_CAKE && !isInFreeformWindow) {
+        return "The window is not a freeform window, the request to get into fullscreen cannot be"
+            + " approved.";
+      }
+      if (apiLevel >= BAKLAVA && !isInFreeformWindow && !isInPictureInPictureMode) {
+        return "The window is already fully expanded.";
+      }
+    } else if (WindowConfigurations.isInMultiWindowMode(configuration)) {
+      return notInFullscreenWithHistory;
+    }
+    if (apiLevel >= VANILLA_ICE_CREAM && isInPictureInPictureMode) {
+      return null;
+    }
+    if (apiLevel == UPSIDE_DOWN_CAKE
+        && !WindowConfigurations.isFreeformDisplayArea(realActivity, getDisplayId())) {
+      return "The window is not launched in freeform by default.";
+    }
+    if (!isTopResumedActivity) {
+      return "The window is not the top focused window.";
+    }
+    if (request == Activity.FULLSCREEN_MODE_REQUEST_EXIT
+        && !fullscreenRestoreWindows.containsKey(controller)) {
+      return notInFullscreenWithHistory;
+    }
+    return null;
   }
 
   @Implementation
@@ -1179,5 +1943,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     void requestPermissions(String[] permissions, int requestCode, int deviceId);
 
     void setLocusContext(LocusId locusId, @Nullable Bundle bundle);
+
+    void performTopResumedActivityChanged(boolean isTopResumedActivity, String reason);
+
+    void requestFullscreenMode(
+        int request, @WithType("android.os.OutcomeReceiver") Object approvalCallback);
   }
 }
