@@ -594,6 +594,56 @@ public class ActivityControllerTest {
   }
 
   @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_whenStopped_recreatedActivityHasWindowWhenResumed() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.restart().resume();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStopped_isAppliedByStart() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.start();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().getResources().getConfiguration().orientation)
+        .isEqualTo(Configuration.ORIENTATION_LANDSCAPE);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStopped_isAppliedByResume() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.resume();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+  }
+
+  @Test
   @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
   public void configurationChange_whenStoppedAndRecreatedActivityFinishes_doesNotResumeIt() {
     ActivityController<FinishingOnRecreationActivity> configController =
