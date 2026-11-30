@@ -114,6 +114,7 @@ androidx-appcompat = "1.8.0"
 androidx-biometric = "1.4.0"
 androidx-constraintlayout = "2.2.2"
 androidx-core = "1.20.0"
+androidx-credentials = "1.6.0"
 androidx-fragment = "1.9.2"
 androidx-window = "1.5.1"
 androidx-room = "2.8.5"
@@ -238,6 +239,7 @@ androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "a
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
 androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "androidx-constraintlayout" }
 androidx-core = { module = "androidx.core:core", version.ref = "androidx-core" }
+androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "androidx-fragment" }
 androidx-fragment-testing = { module = "androidx.fragment:fragment-testing", version.ref = "androidx-fragment" }
 androidx-window = { module = "androidx.window:window", version.ref = "androidx-window" }
