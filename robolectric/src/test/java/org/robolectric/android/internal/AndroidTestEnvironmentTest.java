@@ -45,6 +45,7 @@ import java.security.Security;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -55,6 +56,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
 import org.bouncycastle.crypto.PBEParametersGenerator;
 import org.bouncycastle.crypto.digests.SHA1Digest;
 import org.bouncycastle.crypto.generators.PKCS12ParametersGenerator;
@@ -270,6 +273,29 @@ public class AndroidTestEnvironmentTest {
       assertThat(Security.getProvider("AndroidKeyStoreBCWorkaround")).isNull();
     } finally {
       Security.removeProvider("AndroidKeyStore");
+    }
+  }
+
+  @Test
+  public void testSecurityProvidersAreLeftAloneWhenDisabled() {
+    setSystemPropertyRule.set("robolectric.installSecurityProviders", "false");
+    Provider own = new Provider("OwnProvider", "1.0", "Installed by the test") {};
+    Security.insertProviderAt(own, 1);
+    HostnameVerifier previousVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
+    HostnameVerifier ownVerifier = (hostname, session) -> true;
+    HttpsURLConnection.setDefaultHostnameVerifier(ownVerifier);
+    try {
+      List<Provider> before = Arrays.asList(Security.getProviders());
+
+      bootstrapWrapper.callSetUpApplicationState();
+
+      assertThat(Arrays.asList(Security.getProviders()))
+          .containsExactlyElementsIn(before)
+          .inOrder();
+      assertThat(HttpsURLConnection.getDefaultHostnameVerifier()).isSameInstanceAs(ownVerifier);
+    } finally {
+      Security.removeProvider("OwnProvider");
+      HttpsURLConnection.setDefaultHostnameVerifier(previousVerifier);
     }
   }
 
