@@ -206,6 +206,23 @@ public class ShadowDisplayManagerTest {
 
   @Test
   @Config(minSdk = O)
+  public void changeDisplay_withLegacyConfigurationChange_showsTheRecreatedActivity() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    int displayId = ShadowDisplayManager.addDisplay("w960dp-h540dp-land-xhdpi");
+
+    try (ActivityController<Activity> controller =
+        buildActivityOnDisplay(Activity.class, displayId).setup()) {
+      Activity activity = controller.get();
+
+      ShadowDisplayManager.changeDisplay(displayId, "w1280dp-h720dp-land-xhdpi");
+
+      assertThat(controller.get()).isNotSameInstanceAs(activity);
+      assertThat(controller.get().getWindow().getDecorView().isAttachedToWindow()).isTrue();
+    }
+  }
+
+  @Test
+  @Config(minSdk = O)
   public void changeDisplay_withAnActivityHandlingSizeChanges_resizesTheActivity() {
     int displayId = ShadowDisplayManager.addDisplay("w960dp-h540dp-land-xhdpi");
     handleSizeChanges(ConfigurationRecordingActivity.class);

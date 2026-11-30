@@ -419,6 +419,10 @@ public class ActivityController<T extends Activity>
    * Activity#onConfigurationChanged(Configuration)} will be called. Otherwise, the activity is
    * recreated as described <a
    * href="https://developer.android.com/guide/topics/resources/runtime-changes.html">here</a>.
+   * Setting {@code robolectric.useLegacyConfigurationChange} to true restores the behavior from
+   * before these matched Android: the change is applied right away even to a stopped activity, and
+   * the recreated activity is always resumed and reported as top resumed, without a window, and is
+   * not destroyed if it finishes while it is being recreated.
    *
    * <p>Typically configuration should be applied using {@link RuntimeEnvironment#setQualifiers} and
    * then propagated to the activity controller, e.g.
@@ -476,7 +480,9 @@ public class ActivityController<T extends Activity>
   public ActivityController<T> configurationChange(
       Configuration newConfiguration, DisplayMetrics newMetrics, @Config int changedConfig) {
     component.getResources().updateConfiguration(newConfiguration, newMetrics);
-    if (currentState == LifecycleState.STOPPED && RuntimeEnvironment.getApiLevel() >= O) {
+    if (currentState == LifecycleState.STOPPED
+        && RuntimeEnvironment.getApiLevel() >= O
+        && !Boolean.getBoolean("robolectric.useLegacyConfigurationChange")) {
       pendingStoppedConfigurationChange = true;
       return this;
     }
@@ -527,7 +533,8 @@ public class ActivityController<T extends Activity>
 
       return this;
     } else {
-      final boolean wasStopped = currentState == LifecycleState.STOPPED;
+      final boolean legacy = Boolean.getBoolean("robolectric.useLegacyConfigurationChange");
+      final boolean wasStopped = !legacy && currentState == LifecycleState.STOPPED;
       final boolean wasResumed = currentState == LifecycleState.RESUMED;
       final boolean wasVisible = this.activityReflector.getWindowAdded();
       final Bundle recreatedActivityOptions = getRecreatedActivityOptions();
@@ -618,7 +625,7 @@ public class ActivityController<T extends Activity>
         // Create lifecycle
         getInstrumentation().callActivityOnCreate(recreatedActivity, outState);
         currentState = LifecycleState.CREATED;
-        if (recreatedActivity.isFinishing()) {
+        if (!legacy && recreatedActivity.isFinishing()) {
           destroyRecreatedActivity();
           return;
         }
@@ -632,7 +639,7 @@ public class ActivityController<T extends Activity>
         getInstrumentation().callActivityOnRestoreInstanceState(recreatedActivity, outState);
         activityReflector.onPostCreate(outState);
         currentState = LifecycleState.STARTED;
-        if (recreatedActivity.isFinishing()) {
+        if (!legacy && recreatedActivity.isFinishing()) {
           destroyRecreatedActivity();
           return;
         }
@@ -650,19 +657,19 @@ public class ActivityController<T extends Activity>
         }
         activityReflector.onPostResume();
         currentState = LifecycleState.RESUMED;
-        if (recreatedActivity.isFinishing()) {
+        if (!legacy && recreatedActivity.isFinishing()) {
           destroyRecreatedActivity();
           return;
         }
-        if (RuntimeEnvironment.getApiLevel() >= Q && wasResumed && isTopResumed) {
+        if (RuntimeEnvironment.getApiLevel() >= Q && (legacy || (wasResumed && isTopResumed))) {
           activityReflector.performTopResumedActivityChanged(true, "configurationChange");
-          if (recreatedActivity.isFinishing()) {
+          if (!legacy && recreatedActivity.isFinishing()) {
             activityReflector.performTopResumedActivityChanged(false, "configurationChange");
             destroyRecreatedActivity();
             return;
           }
         }
-        if (wasVisible && component == recreatedActivity) {
+        if (!legacy && wasVisible && component == recreatedActivity) {
           attachWindow();
         }
       });

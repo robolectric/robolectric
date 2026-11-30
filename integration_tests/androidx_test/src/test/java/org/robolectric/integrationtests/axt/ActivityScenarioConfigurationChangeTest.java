@@ -69,6 +69,19 @@ public class ActivityScenarioConfigurationChangeTest {
   }
 
   @Test
+  public void setFontScale_toTheSameScale_withLegacyFlag_reportsIt() {
+    System.setProperty("robolectric.useLegacyConfigurationChange", "true");
+    try (ActivityScenario<FontScaleActivity> scenario =
+        ActivityScenario.launch(FontScaleActivity.class)) {
+      RuntimeEnvironment.setFontScale(RuntimeEnvironment.getFontScale());
+
+      scenario.onActivity(activity -> assertThat(activity.fontScales).hasSize(1));
+    } finally {
+      System.clearProperty("robolectric.useLegacyConfigurationChange");
+    }
+  }
+
+  @Test
   @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
   public void configurationChange_whenStopped_recreatesWhenResumed() {
     try (ActivityScenario<FontScaleActivity> scenario =
