@@ -78,6 +78,9 @@ public class ActivityController<T extends Activity>
   private IBinder shareableActivityToken;
   private LifecycleState currentState = LifecycleState.INITIAL;
   private boolean pendingStoppedConfigurationChange;
+  // Set when a stopped activity that had a window is recreated, since the window of the recreated
+  // activity is added when it is next resumed, as ActivityThread#handleResumeActivity does.
+  private boolean attachWindowOnResume;
   private boolean isTopResumed;
 
   public static <T extends Activity> ActivityController<T> of(
@@ -160,19 +163,8 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> restart() {
-    if (currentState == LifecycleState.STOPPED && pendingStoppedConfigurationChange) {
-      pendingStoppedConfigurationChange = false;
-      // The configuration may have changed again or reverted while stopped.
-      Configuration configuration = new Configuration(component.getResources().getConfiguration());
-      int changes =
-          reflector(ActivityReflector.class, component).getCurrentConfig().diff(configuration);
-      if (changes != 0) {
-        T stoppedActivity = component;
-        applyConfigurationChange(configuration, changes, /* restartingStoppedActivity= */ true);
-        if (component != stoppedActivity) {
-          return this;
-        }
-      }
+    if (applyPendingStoppedConfigurationChange()) {
+      return this;
     }
     invokeWhilePaused(() -> {
       if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
@@ -188,6 +180,9 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> start() {
+    if (applyPendingStoppedConfigurationChange()) {
+      return this;
+    }
     // Start and stop are tricky cases. Unlike other lifecycle methods such as
     // Instrumentation#callActivityOnPause calls Activity#performPause, Activity#performStop calls
     // Instrumentation#callActivityOnStop internally so the dependency direction is the opposite.
@@ -214,6 +209,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> resume() {
+    applyPendingStoppedConfigurationChange();
     invokeWhilePaused(() -> {
       if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
         activityReflector.performResume();
@@ -221,8 +217,34 @@ public class ActivityController<T extends Activity>
         activityReflector.performResume(true, "resume()");
       }
       currentState = LifecycleState.RESUMED;
+      if (attachWindowOnResume) {
+        attachWindowOnResume = false;
+        attachWindow();
+      }
     });
     return this;
+  }
+
+  /**
+   * Applies a configuration change that was deferred while the activity was stopped, as Android
+   * does when a stopped activity becomes visible again. Returns whether the activity was recreated,
+   * in which case the recreated activity has already been started.
+   */
+  private boolean applyPendingStoppedConfigurationChange() {
+    if (currentState != LifecycleState.STOPPED || !pendingStoppedConfigurationChange) {
+      return false;
+    }
+    pendingStoppedConfigurationChange = false;
+    // The configuration may have changed again or reverted while stopped.
+    Configuration configuration = new Configuration(component.getResources().getConfiguration());
+    int changes =
+        reflector(ActivityReflector.class, component).getCurrentConfig().diff(configuration);
+    if (changes == 0) {
+      return false;
+    }
+    T stoppedActivity = component;
+    applyConfigurationChange(configuration, changes, /* restartingStoppedActivity= */ true);
+    return component != stoppedActivity;
   }
 
   public ActivityController<T> postResume() {
@@ -644,6 +666,9 @@ public class ActivityController<T extends Activity>
           return;
         }
         if (wasStopped) {
+          if (wasVisible) {
+            attachWindowOnResume = true;
+          }
           if (!restartingStoppedActivity) {
             performStop("configurationChange");
             currentState = LifecycleState.STOPPED;
