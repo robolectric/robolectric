@@ -7,6 +7,7 @@ import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
+import static android.os.Build.VERSION_CODES.S_V2;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static android.telephony.SubscriptionManager.INVALID_SIM_SLOT_INDEX;
@@ -24,12 +25,14 @@ import android.os.Build.VERSION;
 import android.os.DeadObjectException;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.android.internal.telephony.PhoneConstants;
 import java.util.List;
+import java.util.UUID;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -888,6 +891,92 @@ public class ShadowSubscriptionManagerTest {
             .buildSubscriptionInfo();
 
     assertThat(subscriptionInfo.getCarrierId()).isEqualTo(CARRIER_ID);
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void subscriptionInfoBuilder_setGroupUuid_returnsGroupUuid() {
+    ParcelUuid groupUuid = new ParcelUuid(UUID.randomUUID());
+    SubscriptionInfo subscriptionInfo =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder()
+            .setGroupUuid(groupUuid)
+            .buildSubscriptionInfo();
+
+    assertThat(subscriptionInfo.getGroupUuid()).isEqualTo(groupUuid);
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void subscriptionInfoBuilder_setGroupUuid_nullClearsGroupUuid() {
+    SubscriptionInfo subscriptionInfo =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder()
+            .setGroupUuid(new ParcelUuid(UUID.randomUUID()))
+            .setGroupUuid(null)
+            .buildSubscriptionInfo();
+
+    assertThat(subscriptionInfo.getGroupUuid()).isNull();
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void subscriptionInfoBuilder_setIsGroupDisabled_true_returnsTrue() {
+    SubscriptionInfo subscriptionInfo =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder()
+            .setIsGroupDisabled(true)
+            .buildSubscriptionInfo();
+
+    assertThat(subscriptionInfo.isGroupDisabled()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void subscriptionInfoBuilder_setIsGroupDisabled_false_returnsFalse() {
+    SubscriptionInfo subscriptionInfo =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder()
+            .setIsGroupDisabled(true)
+            .setIsGroupDisabled(false)
+            .buildSubscriptionInfo();
+
+    assertThat(subscriptionInfo.isGroupDisabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void subscriptionInfoBuilder_setPortIndex_returnsPortIndex() {
+    SubscriptionInfo subscriptionInfo =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder()
+            .setPortIndex(1)
+            .buildSubscriptionInfo();
+
+    assertThat(subscriptionInfo.getPortIndex()).isEqualTo(1);
+  }
+
+  @Test
+  @Config(maxSdk = P)
+  public void subscriptionInfoBuilder_setGroupUuid_preQ_throwsIllegalStateException() {
+    SubscriptionInfoBuilder builder =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder();
+    ParcelUuid groupUuid = new ParcelUuid(UUID.randomUUID());
+
+    assertThrows(IllegalStateException.class, () -> builder.setGroupUuid(groupUuid));
+  }
+
+  @Test
+  @Config(maxSdk = P)
+  public void subscriptionInfoBuilder_setIsGroupDisabled_preQ_throwsIllegalStateException() {
+    SubscriptionInfoBuilder builder =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder();
+
+    assertThrows(IllegalStateException.class, () -> builder.setIsGroupDisabled(true));
+  }
+
+  @Test
+  @Config(maxSdk = S_V2)
+  public void subscriptionInfoBuilder_setPortIndex_preTiramisu_throwsIllegalStateException() {
+    SubscriptionInfoBuilder builder =
+        ShadowSubscriptionManager.SubscriptionInfoBuilder.newBuilder();
+
+    assertThrows(IllegalStateException.class, () -> builder.setPortIndex(1));
   }
 
   @Test

@@ -13,12 +13,15 @@ import static android.telephony.SubscriptionManager.INVALID_SIM_SLOT_INDEX;
 import android.annotation.RequiresApi;
 import android.content.Intent;
 import android.os.Build.VERSION;
+import android.os.ParcelUuid;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.SubscriptionManager.OnSubscriptionsChangedListener;
 import android.telephony.TelephonyManager;
 import com.android.internal.telephony.PhoneConstants;
+import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -780,6 +783,18 @@ public class ShadowSubscriptionManager {
   interface SubscriptionInfoReflector {
     @Accessor("mIsOpportunistic")
     void setIsOpportunistic(boolean opportunistic);
+
+    @Accessor("mGroupUUID")
+    void setGroupUuidPreU(@Nullable ParcelUuid groupUuid);
+
+    @Accessor("mGroupUuid")
+    void setGroupUuid(@Nullable ParcelUuid groupUuid);
+
+    @Accessor("mIsGroupDisabled")
+    void setIsGroupDisabled(boolean isGroupDisabled);
+
+    @Accessor("mPortIndex")
+    void setPortIndex(int portIndex);
   }
 
   /** Builder class to create instance of {@link SubscriptionInfo}. */
@@ -858,6 +873,47 @@ public class ShadowSubscriptionManager {
 
     public SubscriptionInfoBuilder setIsOpportunistic(boolean isOpportunistic) {
       ReflectionHelpers.setField(subscriptionInfo, "mIsOpportunistic", isOpportunistic);
+      return this;
+    }
+
+    /** Sets the group UUID for this subscription. */
+    @CanIgnoreReturnValue
+    @RequiresApi(Q)
+    public SubscriptionInfoBuilder setGroupUuid(@Nullable ParcelUuid groupUuid) {
+      int apiLevel = RuntimeEnvironment.getApiLevel();
+      Preconditions.checkState(
+          apiLevel >= Q, "setGroupUuid requires API >= Q, but got %s", apiLevel);
+      SubscriptionInfoReflector reflector =
+          Reflector.reflector(SubscriptionInfoReflector.class, subscriptionInfo);
+      if (apiLevel < UPSIDE_DOWN_CAKE) {
+        reflector.setGroupUuidPreU(groupUuid);
+      } else {
+        reflector.setGroupUuid(groupUuid);
+      }
+      return this;
+    }
+
+    /** Sets whether the subscription's group is disabled. */
+    @CanIgnoreReturnValue
+    @RequiresApi(Q)
+    public SubscriptionInfoBuilder setIsGroupDisabled(boolean isGroupDisabled) {
+      int apiLevel = RuntimeEnvironment.getApiLevel();
+      Preconditions.checkState(
+          apiLevel >= Q, "setIsGroupDisabled requires API >= Q, but got %s", apiLevel);
+      Reflector.reflector(SubscriptionInfoReflector.class, subscriptionInfo)
+          .setIsGroupDisabled(isGroupDisabled);
+      return this;
+    }
+
+    /** Sets the port index of the SIM card containing this subscription. */
+    @CanIgnoreReturnValue
+    @RequiresApi(TIRAMISU)
+    public SubscriptionInfoBuilder setPortIndex(int portIndex) {
+      int apiLevel = RuntimeEnvironment.getApiLevel();
+      Preconditions.checkState(
+          apiLevel >= TIRAMISU, "setPortIndex requires API >= TIRAMISU, but got %s", apiLevel);
+      Reflector.reflector(SubscriptionInfoReflector.class, subscriptionInfo)
+          .setPortIndex(portIndex);
       return this;
     }
 
