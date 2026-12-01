@@ -61,7 +61,9 @@ public class ResTableTheme {
   private final ResTable mTable;
   private final boolean kDebugTableTheme = false;
   private final boolean kDebugTableNoisy = false;
-  private final package_info[] mPackages = new package_info[Res_MAXPACKAGE];
+  // Unlike in AOSP, which indexes this array through ResTable::mPackageMap, it is indexed directly
+  // by package ID, so it needs a slot for every possible ID, 0x00 through 0xff.
+  private final package_info[] mPackages = new package_info[Res_MAXPACKAGE + 1];
   private Ref<Integer> mTypeSpecFlags = new Ref<>(0);
 
   public ResTableTheme(ResTable resources) {
@@ -297,7 +299,7 @@ public class ResTableTheme {
     }
 
     if (mTable == other.mTable) {
-      for (int i = 0; i < Res_MAXPACKAGE; i++) {
+      for (int i = 0; i < mPackages.length; i++) {
         if (mPackages[i] != null) {
           mPackages[i] = null;
         }
@@ -311,7 +313,7 @@ public class ResTableTheme {
       // @todo: need to really implement this, not just copy
       // the system package (which is still wrong because it isn't
       // fixing up resource references).
-      for (int i = 0; i < Res_MAXPACKAGE; i++) {
+      for (int i = 0; i < mPackages.length; i++) {
         if (mPackages[i] != null) {
           mPackages[i] = null;
         }
