@@ -14,6 +14,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 import android.util.Xml;
 import android.view.View;
 import android.widget.Button;
@@ -241,6 +242,14 @@ public class ShadowThemeTest {
     theme.applyStyle(R.style.StyleB, true);
     assertThat(theme.obtainStyledAttributes(new int[] {R.attr.string1}).getString(0))
         .isEqualTo("string 1 from style B");
+  }
+
+  @Test
+  public void resolveAttribute_withResourceIdInPackage0xff_returnsFalse() {
+    Resources.Theme theme = resources.newTheme();
+    theme.applyStyle(R.style.Theme_Robolectric, false);
+
+    assertThat(theme.resolveAttribute(0xffffffff, new TypedValue(), true)).isFalse();
   }
 
   @Test
