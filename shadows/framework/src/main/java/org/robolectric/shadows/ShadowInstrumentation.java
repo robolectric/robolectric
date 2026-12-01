@@ -6,7 +6,6 @@ import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
-import static android.os.Build.VERSION_CODES.P;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.util.Objects.requireNonNull;
@@ -122,11 +121,6 @@ public class ShadowInstrumentation {
   private boolean unbindServiceCallsOnServiceDisconnected = true;
   @Nullable private UiAutomation uiAutomation;
   private final RealBoundServices realBoundServices = new RealBoundServices();
-
-  @Implementation(minSdk = P)
-  protected Activity startActivitySync(Intent intent, Bundle options) {
-    throw new UnsupportedOperationException("Implement me!!");
-  }
 
   @Implementation
   protected void execStartActivities(

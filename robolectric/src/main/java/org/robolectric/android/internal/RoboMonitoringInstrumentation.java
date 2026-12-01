@@ -100,6 +100,11 @@ public class RoboMonitoringInstrumentation extends Instrumentation {
     return startActivitySyncInternal(intent).get();
   }
 
+  @Override
+  public Activity startActivitySync(Intent intent, @Nullable Bundle options) {
+    return startActivitySyncInternal(intent, options, /* callingPackageName= */ null).get();
+  }
+
   public ActivityController<? extends Activity> startActivitySyncInternal(Intent intent) {
     return startActivitySyncInternal(
         intent, /* activityOptions= */ null, /* callingPackageName= */ null);
