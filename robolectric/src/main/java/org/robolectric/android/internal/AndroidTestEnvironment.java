@@ -297,9 +297,11 @@ public class AndroidTestEnvironment implements TestEnvironment {
       System.setProperty(BKS_ENABLE_V1, "true");
     }
     FutureTask<BouncyCastleProvider> task = new FutureTask<>(BouncyCastleProvider::new);
-    Thread thread = new Thread(task, "Robolectric BouncyCastleProvider initializer");
-    thread.setDaemon(true);
-    thread.start();
+    if (Boolean.parseBoolean(System.getProperty("robolectric.installSecurityProviders", "true"))) {
+      Thread thread = new Thread(task, "Robolectric BouncyCastleProvider initializer");
+      thread.setDaemon(true);
+      thread.start();
+    }
     return task;
   }
 
