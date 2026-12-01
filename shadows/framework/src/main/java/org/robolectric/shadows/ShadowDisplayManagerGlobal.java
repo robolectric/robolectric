@@ -77,7 +77,7 @@ public class ShadowDisplayManagerGlobal {
 
   @Resetter
   public static void reset() {
-    instance = null;
+    clearInstance();
   }
 
   @Implementation
@@ -91,9 +91,23 @@ public class ShadowDisplayManagerGlobal {
   // internal - do not use
   public static synchronized void resetInstance(
       Configuration configuration, DisplayMetrics displayMetrics) {
-    instance = null;
+    clearInstance();
     ShadowDisplayManagerGlobal shadowInstance = Shadow.extract(getInstance());
     shadowInstance.addDisplay(createDefaultDisplay(configuration, displayMetrics));
+  }
+
+  private static void clearInstance() {
+    DisplayManagerGlobal oldInstance;
+    synchronized (ShadowDisplayManagerGlobal.class) {
+      oldInstance = instance;
+      instance = null;
+    }
+    if (oldInstance != null) {
+      ShadowDisplayManagerGlobal shadowOldInstance = Shadow.extract(oldInstance);
+      if (shadowOldInstance != null && shadowOldInstance.mDm != null) {
+        shadowOldInstance.mDm.clearDisplayRemovalCallbacks();
+      }
+    }
   }
 
   @Implementation
@@ -183,6 +197,14 @@ public class ShadowDisplayManagerGlobal {
     return mDm.nextDisplayId;
   }
 
+  void registerDisplayRemovalCallback(int displayId, Runnable callback) {
+    mDm.registerDisplayRemovalCallback(displayId, callback);
+  }
+
+  void unregisterDisplayRemovalCallback(int displayId, Runnable callback) {
+    mDm.unregisterDisplayRemovalCallback(displayId, callback);
+  }
+
   /**
    * A delegating proxy for the IDisplayManager system service.
    *
@@ -196,6 +218,7 @@ public class ShadowDisplayManagerGlobal {
     private final CopyOnWriteArrayList<IDisplayManagerCallback> callbacks =
         new CopyOnWriteArrayList<>();
     private final Map<IVirtualDisplayCallback, Integer> virtualDisplayIds = new HashMap<>();
+    private final Map<Integer, Runnable> displayRemovedCallbacks = new HashMap<>();
 
     // @Override
     public DisplayInfo getDisplayInfo(int i) throws RemoteException {
@@ -455,6 +478,10 @@ public class ShadowDisplayManagerGlobal {
 
       DisplayInfo displayInfo = displayInfos.remove(displayId);
       virtualDisplayIds.values().removeIf(id -> id == displayId);
+      Runnable onRemoved = displayRemovedCallbacks.remove(displayId);
+      if (onRemoved != null) {
+        onRemoved.run();
+      }
       // A private display destroys its content when removed.
       boolean destroysContent =
           (displayInfo.flags & Display.FLAG_PRIVATE) != 0
@@ -463,6 +490,25 @@ public class ShadowDisplayManagerGlobal {
       notifyListeners(displayId, EVENT_DISPLAY_REMOVED);
       new Handler(Looper.getMainLooper())
           .post(() -> DisplayChanges.onDisplayRemoved(displayId, destroysContent));
+    }
+
+    private synchronized void registerDisplayRemovalCallback(int displayId, Runnable callback) {
+      displayRemovedCallbacks.put(displayId, callback);
+    }
+
+    private synchronized void unregisterDisplayRemovalCallback(int displayId, Runnable callback) {
+      displayRemovedCallbacks.remove(displayId, callback);
+    }
+
+    private void clearDisplayRemovalCallbacks() {
+      List<Runnable> callbacksToRun;
+      synchronized (this) {
+        callbacksToRun = new ArrayList<>(displayRemovedCallbacks.values());
+        displayRemovedCallbacks.clear();
+      }
+      for (Runnable callback : callbacksToRun) {
+        callback.run();
+      }
     }
 
     private void notifyListeners(int nextId, int event) {
