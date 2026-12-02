@@ -4,10 +4,10 @@ plugins {
 }
 
 android {
-  compileSdk = 37
+  compileSdk { version = release(37) { minorApiLevel = 1 } }
   namespace = "org.robolectric.integrationtests.androidx"
 
-  defaultConfig { minSdk = 23 }
+  defaultConfig { minSdk = 24 }
 
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
@@ -22,6 +22,7 @@ android {
 
 dependencies {
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.androidx.constraintlayout)
   implementation(libs.androidx.window)
 
   // Testing dependencies

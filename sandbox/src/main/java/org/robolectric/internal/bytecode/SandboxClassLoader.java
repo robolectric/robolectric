@@ -1,17 +1,10 @@
 package org.robolectric.internal.bytecode;
 
 import static com.google.common.base.StandardSystemProperty.JAVA_CLASS_PATH;
-import static com.google.common.base.StandardSystemProperty.PATH_SEPARATOR;
 
-import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
-import com.google.common.collect.ImmutableList;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.MalformedURLException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -27,7 +20,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.inject.Inject;
 import org.robolectric.internal.ClassTracker;
-import org.robolectric.util.Logger;
 import org.robolectric.util.PerfStatsCollector;
 
 /**
@@ -43,6 +35,19 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
 
   private static final AtomicInteger DUMP_CLASSES_COUNTER = new AtomicInteger();
 
+  // A lookup takes time in proportion to the length of the class path, so a short class path is
+  // left to the class loader and none of its jars are opened a second time.
+  private static final int MINIMUM_INDEXED_CLASSPATH_ENTRIES = 300;
+
+  private static final IndexedSystemClasspath SYSTEM_CLASSPATH =
+      new IndexedSystemClasspath(
+          JAVA_CLASS_PATH.value(),
+          MINIMUM_INDEXED_CLASSPATH_ENTRIES,
+          urls ->
+              PerfStatsCollector.getInstance()
+                  .measure("index system classpath", () -> ClasspathIndex.create(urls)),
+          IndexedSystemClasspath.daemonThread());
+
   private final InstrumentationConfiguration config;
   private final ResourceProvider resourceProvider;
   private final ClassInstrumentor classInstrumentor;
@@ -57,6 +62,8 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
   // Names that isClassLoaded found loaded. A class stays loaded for the life of its loader, and
   // Shadows.reset asks about the same classes after every test.
   private final Set<String> loadedClassNames = ConcurrentHashMap.newKeySet();
+  // Whether the parent searches java.class.path, which is what SYSTEM_CLASSPATH describes.
+  private final boolean parentIsSystemClassLoader;
   private boolean isClosed;
 
   /** Constructor for use by tests. */
@@ -81,7 +88,11 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
       InstrumentationConfiguration config,
       ResourceProvider resourceProvider,
       ClassInstrumentor classInstrumentor) {
-    super(getClassPathUrls(erstwhileClassLoader), erstwhileClassLoader);
+    // No URLs of its own: the parent already searches the class path, so the sandbox reads the
+    // bytes of the classes it acquires through the parent and defines them itself. Listing the same
+    // jars here would search the class path a second time on every miss and reopen every jar for
+    // each new sandbox.
+    super(new URL[0], erstwhileClassLoader);
 
     this.config = config;
     this.resourceProvider = resourceProvider;
@@ -96,35 +107,13 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
           }
         };
     this.dumpClassesDirectory = System.getProperty(DUMP_CLASSES_PROPERTY, "");
-  }
-
-  private static URL[] getClassPathUrls(ClassLoader classloader) {
-    URL[] urls = null;
-    if (classloader instanceof URLClassLoader) {
-      urls = ((URLClassLoader) classloader).getURLs();
-    } else {
-      urls = parseJavaClassPath();
+    // Only the JDK's own system class loader is known to search java.class.path.
+    this.parentIsSystemClassLoader =
+        erstwhileClassLoader == ClassLoader.getSystemClassLoader()
+            && System.getProperty("java.system.class.loader") == null;
+    if (parentIsSystemClassLoader) {
+      SYSTEM_CLASSPATH.startIndexing();
     }
-    PerfStatsCollector.getInstance()
-        .recordCount("SandboxClassLoader.getClassPathUrls", urls.length);
-    return urls;
-  }
-
-  // TODO(https://github.com/google/guava/issues/2956): Use a public API once one is available.
-  private static URL[] parseJavaClassPath() {
-    ImmutableList.Builder<URL> urls = ImmutableList.builder();
-    for (String entry : Splitter.on(PATH_SEPARATOR.value()).split(JAVA_CLASS_PATH.value())) {
-      try {
-        try {
-          urls.add(new File(entry).toURI().toURL());
-        } catch (SecurityException e) { // File.toURI checks to see if the file is a directory
-          urls.add(new URI("file", null, new File(entry).getAbsolutePath()).toURL());
-        }
-      } catch (MalformedURLException | URISyntaxException e) {
-        Logger.strict("malformed classpath entry: " + entry, e);
-      }
-    }
-    return urls.build().toArray(new URL[0]);
   }
 
   @Override
@@ -205,6 +194,12 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
     InputStream fromAlternateClassLoader = getClassBytesFromAlternateClassLoader(resName);
     if (fromAlternateClassLoader != null) {
       return fromAlternateClassLoader;
+    }
+    if (parentIsSystemClassLoader) {
+      InputStream fromSystemClasspath = SYSTEM_CLASSPATH.getResourceAsStream(resName);
+      if (fromSystemClasspath != null) {
+        return fromSystemClasspath;
+      }
     }
     return super.getResourceAsStream(resName);
   }

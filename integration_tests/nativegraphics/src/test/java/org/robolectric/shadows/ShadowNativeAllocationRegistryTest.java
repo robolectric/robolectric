@@ -9,6 +9,9 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
+import com.google.common.collect.Range;
+import com.google.common.collect.RangeSet;
+import com.google.common.collect.TreeRangeSet;
 import com.google.common.io.Files;
 import com.google.common.testing.GcFinalization;
 import java.io.File;
@@ -59,37 +62,39 @@ public final class ShadowNativeAllocationRegistryTest {
   /**
    * Checks that the native pixel memory of collected bitmaps is actually freed.
    *
-   * <p>This measures the virtual size of the process rather than any bookkeeping in Robolectric, so
-   * it only passes if the real native free function runs. Each bitmap is larger than glibc's
-   * maximum mmap threshold (32 MB), so its pixels are mmapped and unmapped as soon as they are
-   * freed. The pixels are never touched, so the test uses no physical memory. Half of the
-   * allocation is allowed to remain because other threads can reserve 64 MB malloc arenas.
+   * <p>This checks the process's memory mappings rather than any bookkeeping in Robolectric, so it
+   * only passes if the real native free function runs. Each bitmap is larger than glibc's maximum
+   * mmap threshold (32 MB), so its pixels get a mapping of their own, which is unmapped as soon as
+   * they are freed. The test follows only the address ranges mapped while the bitmaps are created,
+   * so memory that other threads map or unmap meanwhile doesn't affect it. The pixels are never
+   * touched, so the test uses no physical memory.
    */
   @Test
   public void bitmapNativeAllocations_areFreedWhenCollected() {
     assume().that(OsUtil.isLinux()).isTrue();
     // Loads the native graphics libraries.
     Bitmap first = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-    // Frees the bitmaps of earlier tests, which would otherwise offset the measurements.
+    // Frees the bitmaps of earlier tests, so their address ranges can't be reused for these ones.
     GcFinalization.awaitFullGc();
-    long before = virtualMemoryBytes();
+    RangeSet<Long> before = writableAnonymousMappings();
 
     List<WeakReference<Bitmap>> bitmaps = createLargeBitmaps(BITMAP_COUNT);
-    long allocated = virtualMemoryBytes() - before;
-    assertThat(allocated).isAtLeast(BITMAP_COUNT * BITMAP_BYTES);
+    RangeSet<Long> mapped = TreeRangeSet.create(writableAnonymousMappings());
+    mapped.removeAll(before);
+    assertThat(size(mapped)).isAtLeast(BITMAP_COUNT * BITMAP_BYTES);
 
     for (WeakReference<Bitmap> bitmap : bitmaps) {
       GcFinalization.awaitClear(bitmap);
     }
-    // The registry frees them on the cleaner thread after they are collected.
+    // The registry frees them on the cleaner thread after they are collected. What other threads
+    // mapped meanwhile stays, so less than one bitmap's worth may remain.
     try {
-      GcFinalization.awaitDone(() -> virtualMemoryBytes() - before < allocated / 2);
+      GcFinalization.awaitDone(() -> size(stillMapped(mapped)) < BITMAP_BYTES);
     } catch (RuntimeException timedOut) {
-      long leaked = virtualMemoryBytes() - before;
       throw new AssertionError(
-          (leaked >> 20)
+          (size(stillMapped(mapped)) >> 20)
               + " MB of "
-              + (allocated >> 20)
+              + (size(mapped) >> 20)
               + " MB was not freed after the bitmaps were collected",
           timedOut);
     }
@@ -109,14 +114,43 @@ public final class ShadowNativeAllocationRegistryTest {
     return references;
   }
 
-  /** Returns the virtual size of this process, from VmSize in /proc/self/status. */
-  private static long virtualMemoryBytes() {
+  /** Returns the parts of {@code ranges} that are still mapped. */
+  private static RangeSet<Long> stillMapped(RangeSet<Long> ranges) {
+    RangeSet<Long> remaining = TreeRangeSet.create(writableAnonymousMappings());
+    remaining.removeAll(ranges.complement());
+    return remaining;
+  }
+
+  private static long size(RangeSet<Long> ranges) {
+    long size = 0;
+    for (Range<Long> range : ranges.asRanges()) {
+      size += range.upperEndpoint() - range.lowerEndpoint();
+    }
+    return size;
+  }
+
+  /**
+   * Returns the address ranges of this process's private, writable mappings that aren't backed by a
+   * file, from /proc/self/maps, as glibc maps large allocations.
+   */
+  private static RangeSet<Long> writableAnonymousMappings() {
+    RangeSet<Long> ranges = TreeRangeSet.create();
     try {
-      String status = Files.asCharSource(new File("/proc/self/status"), UTF_8).read();
-      return Long.parseLong(status.replaceAll("(?s).*VmSize:\\s*(\\d+).*", "$1")) * 1024;
+      for (String line : Files.asCharSource(new File("/proc/self/maps"), UTF_8).readLines()) {
+        // address perms offset dev inode [pathname]
+        String[] fields = line.trim().split("\\s+");
+        if (fields.length == 5 && fields[1].equals("rw-p")) {
+          String[] addresses = fields[0].split("-");
+          ranges.add(
+              Range.closedOpen(
+                  Long.parseUnsignedLong(addresses[0], 16),
+                  Long.parseUnsignedLong(addresses[1], 16)));
+        }
+      }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+    return ranges;
   }
 
   @ForType(Matrix.class)

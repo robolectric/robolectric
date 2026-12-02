@@ -35,7 +35,6 @@ import static android.content.pm.PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
 import static android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
 import static android.content.pm.PackageManager.VERIFICATION_ALLOW;
 import static android.content.pm.PackageManager.VERIFICATION_REJECT;
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
@@ -109,6 +108,7 @@ import android.os.PersistableBundle;
 import android.os.Process;
 import android.provider.DocumentsContract;
 import android.telecom.TelecomManager;
+import android.util.Log;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.core.content.pm.ApplicationInfoBuilder;
 import androidx.test.core.content.pm.PackageInfoBuilder;
@@ -120,6 +120,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -2904,14 +2905,12 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N)
   public void getPackageUid() throws NameNotFoundException {
     shadowOf(packageManager).setPackagesForUid(10, "a_name");
     assertThat(packageManager.getPackageUid("a_name", 0)).isEqualTo(10);
   }
 
   @Test
-  @Config(minSdk = N)
   public void getPackageUid_shouldThrowNameNotFoundExceptionIfNotExist() {
     try {
       packageManager.getPackageUid("a_name", 0);
@@ -3140,7 +3139,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenPackageNotPresent_getPackageSizeInfo_callsBackWithFailure() throws Exception {
     IPackageStatsObserver packageStatsObserver = mock(IPackageStatsObserver.class);
     packageManager.getPackageSizeInfo("nonexistent.package", packageStatsObserver);
@@ -3151,7 +3150,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenPackageNotPresentAndPaused_getPackageSizeInfo_callsBackWithFailure()
       throws Exception {
     shadowMainLooper().pause();
@@ -3166,7 +3165,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenNotPreconfigured_getPackageSizeInfo_callsBackWithDefaults() throws Exception {
     IPackageStatsObserver packageStatsObserver = mock(IPackageStatsObserver.class);
     packageManager.getPackageSizeInfo("org.robolectric", packageStatsObserver);
@@ -3177,7 +3176,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenPreconfigured_getPackageSizeInfo_callsBackWithConfiguredValues()
       throws Exception {
     PackageInfo packageInfo = new PackageInfo();
@@ -3195,7 +3194,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenPreconfiguredForAnotherPackage_getPackageSizeInfo_callsBackWithConfiguredValues()
       throws Exception {
     PackageInfo packageInfo = new PackageInfo();
@@ -3213,7 +3212,7 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N, maxSdk = N_MR1) // Functionality removed in O
+  @Config(maxSdk = N_MR1) // Functionality removed in O
   public void whenPaused_getPackageSizeInfo_callsBackWithConfiguredValuesAfterIdle()
       throws Exception {
     shadowMainLooper().pause();
@@ -4989,6 +4988,103 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
+  @Config(minSdk = S)
+  public void getProperty_fromManifest_hasEachValueType() throws NameNotFoundException {
+    String packageName = RuntimeEnvironment.getApplication().getPackageName();
+
+    PackageManager.Property string =
+        packageManager.getProperty("org.robolectric.propertyString", packageName);
+    assertThat(string.isString()).isTrue();
+    assertThat(string.getString()).isEqualTo("propertyValue");
+    assertThat(string.getPackageName()).isEqualTo(packageName);
+    assertThat(string.getClassName()).isNull();
+    assertThat(
+            packageManager
+                .getProperty("org.robolectric.propertyStringFromRes", packageName)
+                .getString())
+        .isEqualTo("Testing App");
+    assertThat(
+            packageManager.getProperty("org.robolectric.propertyBoolean", packageName).getBoolean())
+        .isTrue();
+    assertThat(packageManager.getProperty("org.robolectric.propertyInt", packageName).getInteger())
+        .isEqualTo(123);
+    assertThat(packageManager.getProperty("org.robolectric.propertyFloat", packageName).getFloat())
+        .isEqualTo(1.5f);
+    PackageManager.Property resource =
+        packageManager.getProperty("org.robolectric.propertyResource", packageName);
+    assertThat(resource.isResourceId()).isTrue();
+    assertThat(resource.getResourceId()).isEqualTo(R.string.app_name);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getProperty_component_fromManifest() throws NameNotFoundException {
+    ComponentName componentName =
+        new ComponentName(RuntimeEnvironment.getApplication(), ActivityWithMetadata.class);
+
+    PackageManager.Property property =
+        packageManager.getProperty("org.robolectric.componentProperty", componentName);
+
+    assertThat(property.getString()).isEqualTo("componentValue");
+    assertThat(property.getClassName()).isEqualTo(ActivityWithMetadata.class.getName());
+    assertThrows(
+        NameNotFoundException.class,
+        () ->
+            packageManager.getProperty(
+                "org.robolectric.componentProperty",
+                RuntimeEnvironment.getApplication().getPackageName()));
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getProperty_added() throws NameNotFoundException {
+    shadowOf(packageManager)
+        .addProperty(
+            new PackageManager.Property("added", 7, false, "com.example.other", "com.example.A"));
+
+    PackageManager.Property property =
+        packageManager.getProperty(
+            "added", new ComponentName("com.example.other", "com.example.A"));
+
+    assertThat(property.getInteger()).isEqualTo(7);
+    assertThrows(
+        NameNotFoundException.class,
+        () -> packageManager.getProperty("added", "com.example.other"));
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getProperty_added_replacesManifestProperty() throws NameNotFoundException {
+    String packageName = RuntimeEnvironment.getApplication().getPackageName();
+    shadowOf(packageManager)
+        .addProperty(
+            new PackageManager.Property(
+                "org.robolectric.propertyString", "addedValue", packageName, null));
+
+    assertThat(
+            packageManager.getProperty("org.robolectric.propertyString", packageName).getString())
+        .isEqualTo("addedValue");
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getProperty_fromManifest_doesNotLogErrors() throws NameNotFoundException {
+    String packageName = RuntimeEnvironment.getApplication().getPackageName();
+
+    PackageManager.Property property =
+        packageManager.getProperty("org.robolectric.propertyString", packageName);
+
+    assertThat(property.getString()).isEqualTo("propertyValue");
+    // Only the property code's own problems, as framework code can log errors of its own.
+    assertThat(
+            ShadowLog.getLogs().stream()
+                .filter(log -> log.type >= Log.WARN && log.tag.equals("ManifestProperties"))
+                .map(log -> log.tag + ": " + log.msg)
+                .collect(Collectors.toList()))
+        .isEmpty();
+  }
+
+  @Test
   @Config(minSdk = TIRAMISU)
   public void setComponentEnabledSettingsSameSettings_getComponentEnabledSettingsConsistent() {
     ShadowApplicationPackageManager pm = (ShadowApplicationPackageManager) shadowOf(packageManager);
@@ -5057,7 +5153,6 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
-  @Config(minSdk = N)
   public void setDefaultBrowserPackageNameAsUser_getConsistent() {
     ShadowApplicationPackageManager pm = (ShadowApplicationPackageManager) shadowOf(packageManager);
 

@@ -1,6 +1,7 @@
 package org.robolectric.android.internal;
 
 import static android.os.Build.VERSION_CODES.BAKLAVA;
+import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
@@ -36,6 +37,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.provider.FontsContract;
 import android.provider.MediaStore;
+import android.security.keystore2.AndroidKeyStoreProvider;
 import android.util.DisplayMetrics;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.android.internal.os.ApplicationSharedMemory;
@@ -44,7 +46,12 @@ import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Uninterruptibles;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Security;
 import java.security.cert.Certificate;
@@ -52,8 +59,12 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import javax.inject.Named;
@@ -118,7 +129,20 @@ import org.robolectric.util.reflector.Static;
 public class AndroidTestEnvironment implements TestEnvironment {
 
   private static final String CONSCRYPT_PROVIDER = "Conscrypt";
-  private static final BouncyCastleProvider BOUNCY_CASTLE_PROVIDER = new BouncyCastleProvider();
+
+  /**
+   * Constructing Bouncy Castle's provider registers its two thousand or so services, which takes
+   * around 80 ms in a fresh JVM. It is started on a background thread as soon as this class is
+   * initialized, so that it overlaps the rest of the sandbox's setup, such as loading the native
+   * runtime and Conscrypt, rather than adding to it. {@link #bouncyCastleProvider()} returns it
+   * once it is done.
+   */
+  private static final FutureTask<BouncyCastleProvider> BOUNCY_CASTLE_PROVIDER =
+      startBouncyCastleProvider();
+
+  /** Cluster package directories for apps with splits, keyed by their base and split APKs. */
+  private static final Map<List<Path>, Path> clusterPackageDirs = new HashMap<>();
+
   // Cache the Conscrypt provider to avoid creating it multiple times across tests. It is
   // initialized lazily as some platforms may not support it.
   private static final AtomicReference<OpenSSLProvider> cachedConscryptProvider =
@@ -202,39 +226,10 @@ public class AndroidTestEnvironment implements TestEnvironment {
     }
 
     ConscryptMode.Mode conscryptMode = configuration.get(ConscryptMode.Mode.class);
-    Security.removeProvider(CONSCRYPT_PROVIDER);
-    if (conscryptMode != ConscryptMode.Mode.OFF) {
-
-      Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
-      if (Security.getProvider(CONSCRYPT_PROVIDER) == null) {
-        OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();
-        if (conscryptProvider == null) {
-          conscryptProvider = createConscryptProvider();
-          cachedConscryptProvider.set(conscryptProvider);
-        }
-        Security.insertProviderAt(conscryptProvider, 1);
-      }
-
-      HttpsURLConnection.setDefaultHostnameVerifier(
-          new HostnameVerifier() {
-            private final OkHostnameVerifier conscryptVerifier = OkHostnameVerifier.INSTANCE;
-
-            @Override
-            public boolean verify(String hostname, SSLSession session) {
-              try {
-                Certificate[] certificates = session.getPeerCertificates();
-                X509Certificate[] x509Certificates =
-                    Arrays.copyOf(certificates, certificates.length, X509Certificate[].class);
-                return conscryptVerifier.verify(x509Certificates, hostname, session);
-              } catch (SSLException e) {
-                return false;
-              }
-            }
-          });
-    }
-
-    if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-      Security.addProvider(BOUNCY_CASTLE_PROVIDER);
+    // Setting robolectric.installSecurityProviders to false leaves the JCA providers exactly as
+    // they are, for environments that install and order their own.
+    if (Boolean.parseBoolean(System.getProperty("robolectric.installSecurityProviders", "true"))) {
+      installSecurityProviders(conscryptMode);
     }
 
     android.content.res.Configuration androidConfiguration =
@@ -248,12 +243,8 @@ public class AndroidTestEnvironment implements TestEnvironment {
     if (ShadowView.useRealGraphics()) {
       Bitmap.setDefaultDensity(displayMetrics.densityDpi);
     }
-    if (apiLevel >= VERSION_CODES.N) {
-      // LocaleList.setDefault will internally call java.util.Locale.setDefault()
-      LocaleList.setDefault(androidConfiguration.getLocales());
-    } else {
-      Locale.setDefault(androidConfiguration.locale);
-    }
+    // LocaleList.setDefault will internally call java.util.Locale.setDefault()
+    LocaleList.setDefault(androidConfiguration.getLocales());
 
     if (ShadowLooper.looperMode() == LooperMode.Mode.LEGACY) {
       if (Looper.myLooper() == null) {
@@ -292,6 +283,94 @@ public class AndroidTestEnvironment implements TestEnvironment {
     } else {
       // force eager load of the application
       RuntimeEnvironment.getApplication();
+    }
+  }
+
+  /**
+   * Lets Bouncy Castle read version 1 BKS key stores, which Android's platform provider reads and
+   * apps still ship as trust stores, but desktop Bouncy Castle rejects unless this is set.
+   */
+  @VisibleForTesting static final String BKS_ENABLE_V1 = "org.bouncycastle.bks.enable_v1";
+
+  private static FutureTask<BouncyCastleProvider> startBouncyCastleProvider() {
+    if (System.getProperty(BKS_ENABLE_V1) == null) {
+      System.setProperty(BKS_ENABLE_V1, "true");
+    }
+    FutureTask<BouncyCastleProvider> task = new FutureTask<>(BouncyCastleProvider::new);
+    if (Boolean.parseBoolean(System.getProperty("robolectric.installSecurityProviders", "true"))) {
+      Thread thread = new Thread(task, "Robolectric BouncyCastleProvider initializer");
+      thread.setDaemon(true);
+      thread.start();
+    }
+    return task;
+  }
+
+  /** Returns the Bouncy Castle provider, waiting for its construction to finish if need be. */
+  private static BouncyCastleProvider bouncyCastleProvider() {
+    // Constructs it on this thread if the background thread has not started on it yet, and does
+    // nothing otherwise.
+    BOUNCY_CASTLE_PROVIDER.run();
+    try {
+      return Uninterruptibles.getUninterruptibly(BOUNCY_CASTLE_PROVIDER);
+    } catch (ExecutionException e) {
+      Throwables.throwIfUnchecked(e.getCause());
+      throw new IllegalStateException("Unable to create the Bouncy Castle provider", e.getCause());
+    }
+  }
+
+  /**
+   * Installs the JCA providers Android has, in Android's order: Conscrypt first, unless {@link
+   * ConscryptMode} is off, then Bouncy Castle, then the AndroidKeyStore providers on S and above.
+   */
+  private void installSecurityProviders(ConscryptMode.Mode conscryptMode) {
+    Security.removeProvider(CONSCRYPT_PROVIDER);
+    Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
+    if (conscryptMode != ConscryptMode.Mode.OFF) {
+      OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();
+      if (conscryptProvider == null) {
+        conscryptProvider = createConscryptProvider();
+        cachedConscryptProvider.set(conscryptProvider);
+      }
+      Security.insertProviderAt(conscryptProvider, 1);
+      // Like Android, use Bouncy Castle for what Conscrypt does not implement, not the JDK's
+      // providers, which can behave differently, e.g. SunJCE only allows 8-byte PBE salts.
+      Security.insertProviderAt(bouncyCastleProvider(), 2);
+      // The JDK's default hostname verifier rejects every host, whereas Android's default is
+      // OkHostnameVerifier, which checks the host name against the server certificate's subject
+      // alternative names. Conscrypt ships the same verifier, but behind its own interface that
+      // takes the peer certificates as an argument, so adapt it to javax.net.ssl.HostnameVerifier
+      // by reading them from the session. A session that has no verified peer certificates fails.
+      HttpsURLConnection.setDefaultHostnameVerifier(
+          new HostnameVerifier() {
+            private final OkHostnameVerifier conscryptVerifier = OkHostnameVerifier.INSTANCE;
+
+            @Override
+            public boolean verify(String hostname, SSLSession session) {
+              try {
+                Certificate[] certificates = session.getPeerCertificates();
+                X509Certificate[] x509Certificates =
+                    Arrays.copyOf(certificates, certificates.length, X509Certificate[].class);
+                return conscryptVerifier.verify(x509Certificates, hostname, session);
+              } catch (SSLException e) {
+                return false;
+              }
+            }
+          });
+    } else {
+      Security.addProvider(bouncyCastleProvider());
+    }
+
+    // Like Android, install the AndroidKeyStore provider, which Robolectric backs with a software
+    // keystore2 daemon. Setting robolectric.enableAndroidKeyStore to false leaves the providers as
+    // they are, neither installing nor removing any.
+    if (Boolean.parseBoolean(System.getProperty("robolectric.enableAndroidKeyStore", "true"))) {
+      Security.removeProvider("AndroidKeyStore");
+      Security.removeProvider("AndroidKeyStoreBCWorkaround");
+      if (apiLevel >= S) {
+        AndroidKeyStoreProvider.install();
+        Security.getProvider("AndroidKeyStore")
+            .put("KeyStore.AndroidKeyStore", AndroidKeyStoreSpiOnJvm.class.getName());
+      }
     }
   }
 
@@ -511,18 +590,57 @@ public class AndroidTestEnvironment implements TestEnvironment {
     RuntimeEnvironment.setCompileTimeSystemResources(compileSdk::getJarPath);
 
     Path packageFile = appManifest.getApkFile();
-    if (packageFile != null) {
+    if (packageFile != null && !appManifest.getSplitApkFiles().isEmpty()) {
+      parsedPackage =
+          ShadowPackageParser.callParsePackage(
+              getClusterPackageDir(packageFile, appManifest.getSplitApkFiles()));
+    } else if (packageFile != null) {
       parsedPackage = ShadowPackageParser.callParsePackage(packageFile);
     } else {
       parsedPackage = new Package("org.robolectric.default");
     }
-    if (parsedPackage != null && parsedPackage.applicationInfo != null) {
+    // An AndroidManifest made from an APK alone, as the simulator makes one, has no manifest file
+    // to read these from, and would replace what PackageParser read from the APK with defaults.
+    // Without an APK, the manifest's values are all there is.
+    if (parsedPackage != null
+        && parsedPackage.applicationInfo != null
+        && (packageFile == null || appManifest.getAndroidManifestFile() != null)) {
       parsedPackage.applicationInfo.targetSdkVersion = appManifest.getTargetSdkVersion();
       if (RuntimeEnvironment.getApiLevel() >= P) {
         parsedPackage.applicationInfo.appComponentFactory = appManifest.getAppComponentFactory();
       }
     }
     return parsedPackage;
+  }
+
+  /**
+   * Returns a directory laid out like an installed package with splits, which is what the framework
+   * parses to load a base APK together with its splits.
+   */
+  private static synchronized Path getClusterPackageDir(Path baseApk, List<Path> splitApks) {
+    List<Path> apks = new ArrayList<>();
+    apks.add(baseApk);
+    apks.addAll(splitApks);
+    return clusterPackageDirs.computeIfAbsent(
+        apks,
+        unused -> {
+          try {
+            Path dir = Files.createTempDirectory("robolectric-app-");
+            dir.toFile().deleteOnExit();
+            List<Path> targets = new ArrayList<>();
+            targets.add(dir.resolve("base.apk"));
+            for (int i = 0; i < splitApks.size(); i++) {
+              targets.add(dir.resolve("split_" + i + ".apk"));
+            }
+            for (int i = 0; i < apks.size(); i++) {
+              Files.copy(apks.get(i), targets.get(i));
+              targets.get(i).toFile().deleteOnExit();
+            }
+            return dir;
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
+          }
+        });
   }
 
   @VisibleForTesting
@@ -752,15 +870,21 @@ public class AndroidTestEnvironment implements TestEnvironment {
     // packageInfo.setVolumeUuid(tempDirectory.createIfNotExists(packageInfo.packageName +
     // "-dataDir").toAbsolutePath().toString());
 
-    applicationInfo.publicSourceDir = parsedPackage.codePath;
-    applicationInfo.sourceDir = parsedPackage.codePath;
+    applicationInfo.publicSourceDir = parsedPackage.baseCodePath;
+    applicationInfo.sourceDir = parsedPackage.baseCodePath;
+    if (parsedPackage.splitNames != null) {
+      // PackageManagerService does this when it installs a package with splits.
+      if (RuntimeEnvironment.getApiLevel() >= O) {
+        applicationInfo.splitNames = parsedPackage.splitNames;
+      }
+      applicationInfo.splitSourceDirs = parsedPackage.splitCodePaths;
+      applicationInfo.splitPublicSourceDirs = parsedPackage.splitCodePaths;
+    }
 
     applicationInfo.dataDir = createTempDir(applicationInfo.packageName + "-dataDir");
 
-    if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.N) {
-      applicationInfo.credentialProtectedDataDir = createTempDir("userDataDir");
-      applicationInfo.deviceProtectedDataDir = createTempDir("deviceDataDir");
-    }
+    applicationInfo.credentialProtectedDataDir = createTempDir("userDataDir");
+    applicationInfo.deviceProtectedDataDir = createTempDir("deviceDataDir");
   }
 
   private String createTempDir(String name) {

@@ -7,7 +7,6 @@ import android.app.AlarmManager.AlarmClockInfo;
 import android.app.AlarmManager.OnAlarmListener;
 import android.app.PendingIntent;
 import android.app.PendingIntent.CanceledException;
-import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,14 +42,26 @@ public class ShadowAlarmManager {
 
   private final Handler schedulingHandler = new Handler(Looper.getMainLooper());
 
+  /**
+   * The alarms set through every {@link AlarmManager}. Each context has its own {@link
+   * AlarmManager} instance, but on a device they all talk to one alarm service, so an alarm set
+   * through an activity's instance is visible through the application's.
+   */
   @GuardedBy("scheduledAlarms")
-  private final PriorityQueue<InternalScheduledAlarm> scheduledAlarms = new PriorityQueue<>();
+  private static final PriorityQueue<InternalScheduledAlarm> scheduledAlarms =
+      new PriorityQueue<>();
 
   @Resetter
   public static void reset() {
     TimeZone.setDefault(DEFAULT_TIMEZONE);
     canScheduleExactAlarms = false;
     autoSchedule = false;
+    synchronized (scheduledAlarms) {
+      for (InternalScheduledAlarm alarm : scheduledAlarms) {
+        alarm.deschedule();
+      }
+      scheduledAlarms.clear();
+    }
   }
 
   /**
@@ -87,7 +98,7 @@ public class ShadowAlarmManager {
     setImpl(type, triggerAtMs, WINDOW_HEURISTIC, 0L, operation, null, null, false);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void set(
       int type,
       long triggerAtMs,
@@ -118,7 +129,7 @@ public class ShadowAlarmManager {
     setImpl(type, windowStartMs, windowLengthMs, 0L, operation, null, null, false);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void setWindow(
       int type,
       long windowStartMs,
@@ -179,7 +190,7 @@ public class ShadowAlarmManager {
     setImpl(type, triggerAtMs, WINDOW_EXACT, 0L, operation, null, null, false);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void setExact(
       int type,
       long triggerAtTime,
@@ -214,7 +225,7 @@ public class ShadowAlarmManager {
     setImpl(type, triggerAtMs, windowLengthMs, intervalMs, operation, workSource, null, false);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void set(
       int type,
       long triggerAtMs,
@@ -236,7 +247,7 @@ public class ShadowAlarmManager {
         false);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void set(
       int type,
       long triggerAtMs,
@@ -311,7 +322,7 @@ public class ShadowAlarmManager {
     }
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void cancel(OnAlarmListener listener) {
     synchronized (scheduledAlarms) {
       Iterables.removeIf(
@@ -738,10 +749,8 @@ public class ShadowAlarmManager {
             // only necessary in case this is a repeated alarm and we've already rescheduled
             cancel(operation);
           }
-        } else if (VERSION.SDK_INT >= VERSION_CODES.N) {
-          Objects.requireNonNull(onAlarmListener).onAlarm();
         } else {
-          throw new IllegalStateException();
+          Objects.requireNonNull(onAlarmListener).onAlarm();
         }
       });
     }

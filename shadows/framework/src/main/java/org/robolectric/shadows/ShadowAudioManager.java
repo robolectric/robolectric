@@ -1,6 +1,5 @@
 package org.robolectric.shadows;
 
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -40,7 +39,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import javax.annotation.Nonnull;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -912,7 +910,7 @@ public class ShadowAudioManager {
    * Returns list of active recording configurations that was set by {@link
    * #setActiveRecordingConfigurations} or empty list otherwise.
    */
-  @Implementation(minSdk = N)
+  @Implementation
   protected List<AudioRecordingConfiguration> getActiveRecordingConfigurations() {
     return activeRecordingConfigurations;
   }
@@ -921,14 +919,14 @@ public class ShadowAudioManager {
    * Registers callback that will receive changes made to the list of active recording
    * configurations by {@link #setActiveRecordingConfigurations}.
    */
-  @Implementation(minSdk = N)
+  @Implementation
   protected void registerAudioRecordingCallback(
       AudioManager.AudioRecordingCallback cb, Handler handler) {
     audioRecordingCallbacks.add(cb);
   }
 
   /** Unregisters callback listening to changes made to list of active recording configurations. */
-  @Implementation(minSdk = N)
+  @Implementation
   protected void unregisterAudioRecordingCallback(AudioManager.AudioRecordingCallback cb) {
     audioRecordingCallbacks.remove(cb);
   }
@@ -985,27 +983,23 @@ public class ShadowAudioManager {
   @HiddenApi
   @Implementation(minSdk = P)
   @RequiresPermission(android.Manifest.permission.MODIFY_AUDIO_ROUTING)
-  protected int registerAudioPolicy(
-      @Nonnull @ClassName("android.media.audiopolicy.AudioPolicy") Object audioPolicy) {
+  protected int registerAudioPolicy(@Nonnull AudioPolicy audioPolicy) {
     Objects.requireNonNull(audioPolicy, "Illegal null AudioPolicy argument");
-    AudioPolicy policy = (AudioPolicy) audioPolicy;
     String id = getIdForAudioPolicy(audioPolicy);
     if (registeredAudioPolicies.containsKey(id)) {
       return AudioManager.ERROR;
     }
-    registeredAudioPolicies.put(id, policy);
-    policy.setRegistration(id);
+    registeredAudioPolicies.put(id, audioPolicy);
+    audioPolicy.setRegistration(id);
     return AudioManager.SUCCESS;
   }
 
   @HiddenApi
   @Implementation(minSdk = Q)
-  protected void unregisterAudioPolicy(
-      @Nonnull @ClassName("android.media.audiopolicy.AudioPolicy") Object audioPolicy) {
+  protected void unregisterAudioPolicy(@Nonnull AudioPolicy audioPolicy) {
     Objects.requireNonNull(audioPolicy, "Illegal null AudioPolicy argument");
-    AudioPolicy policy = (AudioPolicy) audioPolicy;
-    registeredAudioPolicies.remove(getIdForAudioPolicy(policy));
-    policy.setRegistration(null);
+    registeredAudioPolicies.remove(getIdForAudioPolicy(audioPolicy));
+    audioPolicy.setRegistration(null);
   }
 
   /**

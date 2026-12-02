@@ -3,6 +3,8 @@ package org.robolectric.android.internal;
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.R;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
@@ -23,19 +25,27 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.os.LocaleList;
 import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import androidx.test.core.app.ApplicationProvider;
+import com.google.common.collect.ImmutableList;
 import com.google.common.truth.Correspondence;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
+import java.security.Security;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +55,13 @@ import java.util.Map.Entry;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import org.bouncycastle.crypto.PBEParametersGenerator;
+import org.bouncycastle.crypto.digests.SHA1Digest;
+import org.bouncycastle.crypto.generators.PKCS12ParametersGenerator;
+import org.bouncycastle.crypto.macs.HMac;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.Rule;
 import org.junit.Test;
@@ -65,6 +82,7 @@ import org.robolectric.annotation.experimental.LazyApplication.LazyLoad;
 import org.robolectric.internal.ClassTracker;
 import org.robolectric.internal.ShadowProvider;
 import org.robolectric.junit.rules.SetSystemPropertyRule;
+import org.robolectric.manifest.AndroidManifest;
 import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin;
 import org.robolectric.plugins.HierarchicalConfigurationStrategy.ConfigurationImpl;
 import org.robolectric.plugins.StubSdk;
@@ -142,6 +160,45 @@ public class AndroidTestEnvironmentTest {
     assertThat(RuntimeEnvironment.isMainThread()).isFalse();
   }
 
+  @Test
+  public void bksVersion1KeyStore_canBeLoaded() throws Exception {
+    bootstrapWrapper.callSetUpApplicationState();
+    char[] password = "changeit".toCharArray();
+
+    KeyStore keyStore = KeyStore.getInstance("BKS");
+    keyStore.load(new ByteArrayInputStream(emptyBksVersion1KeyStore(password)), password);
+
+    assertThat(keyStore.size()).isEqualTo(0);
+  }
+
+  /**
+   * An empty BKS key store in the version 1 format, which Bouncy Castle no longer writes. It
+   * differs from version 2 only in the length of the integrity check's key.
+   */
+  private static byte[] emptyBksVersion1KeyStore(char[] password) throws IOException {
+    byte[] salt = new byte[20];
+    int iterationCount = 1024;
+    byte[] entries = {0}; // No entries, then the end marker.
+    PKCS12ParametersGenerator generator = new PKCS12ParametersGenerator(new SHA1Digest());
+    generator.init(PBEParametersGenerator.PKCS12PasswordToBytes(password), salt, iterationCount);
+    HMac hMac = new HMac(new SHA1Digest());
+    // Version 1 passes the key length in bytes where version 2 passes it in bits.
+    hMac.init(generator.generateDerivedMacParameters(hMac.getMacSize()));
+    hMac.update(entries, 0, entries.length);
+    byte[] mac = new byte[hMac.getMacSize()];
+    hMac.doFinal(mac, 0);
+
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(bytes);
+    out.writeInt(1);
+    out.writeInt(salt.length);
+    out.write(salt);
+    out.writeInt(iterationCount);
+    out.write(entries);
+    out.write(mac);
+    return bytes.toByteArray();
+  }
+
   /**
    * Checks that crypto primitives that are available in an Android environment are also available
    * in Robolectric via {@link BouncyCastleProvider}.
@@ -164,6 +221,112 @@ public class AndroidTestEnvironmentTest {
     bootstrapWrapper.callSetUpApplicationState();
     Cipher aesCipher = Cipher.getInstance("RSA/None/OAEPWithSHA-256AndMGF1Padding");
     assertThat(aesCipher.getProvider().getName()).isEqualTo(BouncyCastleProvider.PROVIDER_NAME);
+  }
+
+  @Test
+  @ConscryptMode(ON)
+  public void testWhenConscryptModeOn_BouncyCastlePreferredToJdkProviders()
+      throws GeneralSecurityException {
+    bootstrapWrapper.callSetUpApplicationState();
+    assertThat(softwareProviderNames().get(1)).isEqualTo(BouncyCastleProvider.PROVIDER_NAME);
+
+    // Conscrypt does not implement PBKDF2, and on Android Bouncy Castle provides it, not SunJCE.
+    SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+    assertThat(factory.getProvider().getName()).isEqualTo(BouncyCastleProvider.PROVIDER_NAME);
+  }
+
+  @Test
+  @ConscryptMode(OFF)
+  public void testWhenConscryptModeOff_BouncyCastleIsLastProvider() {
+    bootstrapWrapper.callSetUpApplicationState();
+    List<String> providers = softwareProviderNames();
+    assertThat(providers.get(providers.size() - 1)).isEqualTo(BouncyCastleProvider.PROVIDER_NAME);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void testAndroidKeyStoreIsInstalledLikeOnAndroid() {
+    bootstrapWrapper.callSetUpApplicationState();
+    List<String> providers = new ArrayList<>();
+    for (Provider provider : Security.getProviders()) {
+      providers.add(provider.getName());
+    }
+
+    assertThat(providers.get(providers.size() - 1)).isEqualTo("AndroidKeyStore");
+    assertThat(providers.get(providers.indexOf(BouncyCastleProvider.PROVIDER_NAME) - 1))
+        .isEqualTo("AndroidKeyStoreBCWorkaround");
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void testAndroidKeyStoreProvidersAreLeftAloneWhenDisabled() {
+    setSystemPropertyRule.set("robolectric.enableAndroidKeyStore", "false");
+    // Replaces the one installed for this test, as a test installing its own would.
+    Security.removeProvider("AndroidKeyStore");
+    Security.removeProvider("AndroidKeyStoreBCWorkaround");
+    Provider own = new Provider("AndroidKeyStore", "1.0", "Installed by the test") {};
+    Security.addProvider(own);
+    try {
+      bootstrapWrapper.callSetUpApplicationState();
+
+      assertThat(Security.getProvider("AndroidKeyStore")).isSameInstanceAs(own);
+      assertThat(Security.getProvider("AndroidKeyStoreBCWorkaround")).isNull();
+    } finally {
+      Security.removeProvider("AndroidKeyStore");
+    }
+  }
+
+  @Test
+  public void testSecurityProvidersAreLeftAloneWhenDisabled() {
+    setSystemPropertyRule.set("robolectric.installSecurityProviders", "false");
+    Provider own = new Provider("OwnProvider", "1.0", "Installed by the test") {};
+    Security.insertProviderAt(own, 1);
+    HostnameVerifier previousVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
+    HostnameVerifier ownVerifier = (hostname, session) -> true;
+    HttpsURLConnection.setDefaultHostnameVerifier(ownVerifier);
+    try {
+      List<Provider> before = Arrays.asList(Security.getProviders());
+
+      bootstrapWrapper.callSetUpApplicationState();
+
+      assertThat(Arrays.asList(Security.getProviders()))
+          .containsExactlyElementsIn(before)
+          .inOrder();
+      assertThat(HttpsURLConnection.getDefaultHostnameVerifier()).isSameInstanceAs(ownVerifier);
+    } finally {
+      Security.removeProvider("OwnProvider");
+      HttpsURLConnection.setDefaultHostnameVerifier(previousVerifier);
+    }
+  }
+
+  @Test
+  @Config(maxSdk = R)
+  public void testAndroidKeyStoreIsNotInstalledBeforeS() {
+    // Security providers are global to the JVM, so one installed for an S+ test can still be there.
+    Security.addProvider(new Provider("AndroidKeyStore", "1.0", "Left over") {});
+
+    bootstrapWrapper.callSetUpApplicationState();
+
+    assertThat(Security.getProvider("AndroidKeyStore")).isNull();
+    assertThat(Security.getProvider("AndroidKeyStoreBCWorkaround")).isNull();
+  }
+
+  /** Returns the names of the installed providers, without the AndroidKeyStore ones. */
+  private static List<String> softwareProviderNames() {
+    List<String> names = new ArrayList<>();
+    for (Provider provider : Security.getProviders()) {
+      if (!provider.getName().startsWith("AndroidKeyStore")) {
+        names.add(provider.getName());
+      }
+    }
+    return names;
+  }
+
+  @Test
+  public void setUpApplicationState_installsBouncyCastleProvider() {
+    bootstrapWrapper.callSetUpApplicationState();
+    assertThat(Security.getProvider(BouncyCastleProvider.PROVIDER_NAME))
+        .isInstanceOf(BouncyCastleProvider.class);
   }
 
   @Test
@@ -226,7 +389,6 @@ public class AndroidTestEnvironmentTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void setUpApplicationState_shouldCreateStorageDirs_Nplus() {
     bootstrapWrapper.callSetUpApplicationState();
     ApplicationInfo applicationInfo =
@@ -386,9 +548,7 @@ public class AndroidTestEnvironmentTest {
     assertThat(Locale.getDefault().getLanguage()).isEqualTo("fr");
     assertThat(Locale.getDefault().getScript()).isEqualTo("Cyrl");
     assertThat(Locale.getDefault().getCountry()).isEqualTo("UK");
-    if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.N) {
-      assertThat(LocaleList.getDefault().toLanguageTags()).isEqualTo("fr-Cyrl-UK");
-    }
+    assertThat(LocaleList.getDefault().toLanguageTags()).isEqualTo("fr-Cyrl-UK");
   }
 
   @Test
@@ -396,9 +556,7 @@ public class AndroidTestEnvironmentTest {
   public void localeIsSet_differentConfiguration() {
     bootstrapWrapper.callSetUpApplicationState();
     assertThat(Locale.getDefault()).isEqualTo(Locale.forLanguageTag("ja-JP"));
-    if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.N) {
-      assertThat(LocaleList.getDefault().toLanguageTags()).isEqualTo("ja-JP");
-    }
+    assertThat(LocaleList.getDefault().toLanguageTags()).isEqualTo("ja-JP");
   }
 
   @Test
@@ -695,5 +853,45 @@ public class AndroidTestEnvironmentTest {
     public Collection<Entry<String, String>> getShadows() {
       return new ArrayList<>();
     }
+  }
+
+  @Test
+  public void setUpApplicationState_manifestFromApkOnly_keepsApksTargetSdkVersion() {
+    AndroidManifest manifest = bootstrapWrapper.getAppManifest();
+    int apkTargetSdkVersion = manifest.getTargetSdkVersion();
+    bootstrapWrapper.changeAppManifest(
+        new AndroidManifest(
+            /* androidManifestFile= */ null,
+            /* resDirectory= */ null,
+            /* assetsDirectory= */ null,
+            ImmutableList.of(),
+            manifest.getPackageName(),
+            manifest.getApkFile(),
+            ImmutableList.of()));
+
+    bootstrapWrapper.callSetUpApplicationState();
+
+    // Without a manifest file to read, the AndroidManifest itself would report its default.
+    Application application = RuntimeEnvironment.getApplication();
+    assertThat(application.getApplicationInfo().targetSdkVersion).isEqualTo(apkTargetSdkVersion);
+  }
+
+  @Test
+  public void setUpApplicationState_noManifestFileOrApk_targetsDefaultSdk() {
+    AndroidManifest manifest = bootstrapWrapper.getAppManifest();
+    bootstrapWrapper.changeAppManifest(
+        new AndroidManifest(
+            /* androidManifestFile= */ null,
+            /* resDirectory= */ null,
+            /* assetsDirectory= */ null,
+            ImmutableList.of(),
+            manifest.getPackageName(),
+            /* apkFile= */ null,
+            ImmutableList.of()));
+
+    bootstrapWrapper.callSetUpApplicationState();
+
+    assertThat(RuntimeEnvironment.getApplication().getApplicationInfo().targetSdkVersion)
+        .isEqualTo(24);
   }
 }

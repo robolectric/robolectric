@@ -9,6 +9,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.content.res.Resources;
 import android.os.Build.VERSION_CODES;
+import java.util.Arrays;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -38,7 +39,17 @@ public class ShadowLoadedApk {
 
   @Implementation(minSdk = VERSION_CODES.O)
   public ClassLoader getSplitClassLoader(String splitName) throws NameNotFoundException {
-    return this.getClass().getClassLoader();
+    ApplicationInfo appInfo = realLoadedApk.getApplicationInfo();
+    // As LoadedApk, which only checks the name when splits are isolated and present.
+    if (splitName != null
+        && appInfo != null
+        && appInfo.requestsIsolatedSplitLoading()
+        && appInfo.splitNames != null
+        && appInfo.splitNames.length > 0
+        && !Arrays.asList(appInfo.splitNames).contains(splitName)) {
+      throw new NameNotFoundException("Split name '" + splitName + "' is not installed");
+    }
+    return getClassLoader();
   }
 
   private void tryInitAppComponentFactory(LoadedApk realLoadedApk) {

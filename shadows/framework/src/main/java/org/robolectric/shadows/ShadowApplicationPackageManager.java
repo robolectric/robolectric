@@ -22,7 +22,6 @@ import static android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS;
 import static android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES;
 import static android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
@@ -1235,17 +1234,14 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return PERMISSION_CONTROLLER_PACKAGE_NAME;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void getPackageSizeInfoAsUser(
-      String pkgName,
-      int uid,
-      final @ClassName("android.content.pm.IPackageStatsObserver") Object observer) {
+      String pkgName, int uid, final IPackageStatsObserver observer) {
     final PackageStats packageStats = packageStatsMap.get(pkgName);
     new Handler(Looper.getMainLooper())
         .post(() -> {
           try {
-            ((IPackageStatsObserver) observer)
-                .onGetStatsCompleted(packageStats, packageStats != null);
+            observer.onGetStatsCompleted(packageStats, packageStats != null);
           } catch (RemoteException remoteException) {
             remoteException.rethrowFromSystemServer();
           }
@@ -1421,15 +1417,15 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return getLaunchIntentForPackage(packageName, Intent.CATEGORY_LEANBACK_LAUNCHER);
   }
 
-  @Implementation(minSdk = N)
-  protected @ClassName("android.content.pm.PackageInfo") Object getPackageInfoAsUser(
-      String packageName, int flags, int userId) throws NameNotFoundException {
+  @Implementation
+  protected PackageInfo getPackageInfoAsUser(String packageName, int flags, int userId)
+      throws NameNotFoundException {
     return getPackageInfo(packageName, flags);
   }
 
   /** In Android T, an overloaded one which has parameter type of {@link PackageInfoFlags}. */
   @Implementation(minSdk = TIRAMISU)
-  protected @ClassName("android.content.pm.PackageInfo") Object getPackageInfoAsUser(
+  protected PackageInfo getPackageInfoAsUser(
       String packageName,
       @ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flagsObject,
       int userId)
@@ -1442,7 +1438,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return new int[0];
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int[] getPackageGids(String packageName, int flags) throws NameNotFoundException {
     return null;
   }
@@ -1474,12 +1470,12 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return getPackageUidAsUser(packageName, (int) ((PackageInfoFlags) flags).getValue());
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int getPackageUidAsUser(String packageName, int userId) throws NameNotFoundException {
     return getPackageUidAsUser(packageName, /* flags= */ 0, userId);
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int getPackageUidAsUser(String packageName, int flags, int userId)
       throws NameNotFoundException {
     // UserId is ignored because we don't currently support multi-profile calls.
@@ -1600,17 +1596,17 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return systemSharedLibraryNames.toArray(new String[0]);
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected @Nonnull String getServicesSystemSharedLibraryPackageName() {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected @Nonnull String getSharedSystemSharedLibraryPackageName() {
     return "";
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected boolean hasSystemFeature(String name, int version) {
     return false;
   }
@@ -1760,7 +1756,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return 0;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected List<PackageInfo> getInstalledPackagesAsUser(int flags, int userId) {
     return null;
   }
@@ -1894,7 +1890,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected List<ResolveInfo> queryBroadcastReceiversAsUser(Intent intent, int flags, int userId) {
     return null;
   }
@@ -1973,16 +1969,12 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation
-  protected void addOnPermissionsChangeListener(
-      @ClassName("android.content.pm.PackageManager$OnPermissionsChangedListener")
-          Object listener) {
+  protected void addOnPermissionsChangeListener(OnPermissionsChangedListener listener) {
     permissionListeners.add(listener);
   }
 
   @Implementation
-  protected void removeOnPermissionsChangeListener(
-      @ClassName("android.content.pm.PackageManager$OnPermissionsChangedListener")
-          Object listener) {
+  protected void removeOnPermissionsChangeListener(OnPermissionsChangedListener listener) {
     permissionListeners.remove(listener);
   }
 
@@ -1998,7 +1990,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return 0;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int installExistingPackageAsUser(String packageName, int userId)
       throws NameNotFoundException {
     return 0;
@@ -2007,12 +1999,12 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   @Implementation
   protected void verifyIntentFilter(int id, int verificationCode, List<String> failedDomains) {}
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int getIntentVerificationStatusAsUser(String packageName, int userId) {
     return 0;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected boolean updateIntentVerificationStatusAsUser(
       String packageName, int status, int userId) {
     return false;
@@ -2028,12 +2020,12 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected String getDefaultBrowserPackageNameAsUser(int userId) {
     return defaultBrowsers.get(userId);
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected boolean setDefaultBrowserPackageNameAsUser(String packageName, int userId) {
     defaultBrowsers.put(userId, packageName);
     return true;
@@ -2045,23 +2037,18 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation
-  protected void registerMoveCallback(
-      @ClassName("android.content.pm.PackageManager$MoveCallback") Object callback,
-      Handler handler) {}
+  protected void registerMoveCallback(PackageManager.MoveCallback callback, Handler handler) {}
 
   @Implementation
-  protected void unregisterMoveCallback(
-      @ClassName("android.content.pm.PackageManager$MoveCallback") Object callback) {}
+  protected void unregisterMoveCallback(PackageManager.MoveCallback callback) {}
 
   @Implementation
-  protected int movePackage(
-      String packageName, @ClassName("android.os.storage.VolumeInfo") Object vol) {
+  protected int movePackage(String packageName, VolumeInfo vol) {
     return 0;
   }
 
   @Implementation
-  protected @ClassName("android.os.storage.VolumeInfo") Object getPackageCurrentVolume(
-      @ClassName("android.content.pm.ApplicationInfo") Object app) {
+  protected VolumeInfo getPackageCurrentVolume(ApplicationInfo app) {
     return null;
   }
 
@@ -2071,13 +2058,12 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation
-  protected int movePrimaryStorage(@ClassName("android.os.storage.VolumeInfo") Object vol) {
+  protected int movePrimaryStorage(VolumeInfo vol) {
     return 0;
   }
 
   @Implementation
-  protected @Nullable @ClassName("android.os.storage.VolumeInfo") Object
-      getPrimaryStorageCurrentVolume() {
+  protected @Nullable VolumeInfo getPrimaryStorageCurrentVolume() {
     return null;
   }
 
@@ -2086,7 +2072,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void deletePackageAsUser(
       String packageName, IPackageDeleteObserver observer, int flags, int userId) {}
 
@@ -2098,20 +2084,20 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   @Implementation
   protected void deleteApplicationCacheFiles(String packageName, IPackageDataObserver observer) {}
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void deleteApplicationCacheFilesAsUser(
       String packageName, int userId, IPackageDataObserver observer) {}
 
   @Implementation
   protected void freeStorage(String volumeUuid, long freeStorageSize, IntentSender pi) {}
 
-  @Implementation(minSdk = N, maxSdk = O_MR1)
+  @Implementation(maxSdk = O_MR1)
   protected String[] setPackagesSuspendedAsUser(
       String[] packageNames, boolean suspended, int userId) {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected boolean isPackageSuspendedForUser(String packageName, int userId) {
     return false;
   }
@@ -2156,7 +2142,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return null;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void flushPackageRestrictionsAsUser(int userId) {}
 
   @Implementation
@@ -2474,20 +2460,26 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
     return reflector(ReflectorApplicationPackageManager.class, realObject).getContext();
   }
 
-  /** Stub that will always throw. */
+  /** Returns a property of the app under test, read from its manifest. */
   @Implementation(minSdk = S)
   protected @ClassName("android.content.pm.PackageManager$Property") Object getProperty(
       String propertyName, String packageName) throws NameNotFoundException {
-    // TODO: in future read this value from parsed manifest
-    throw new NameNotFoundException("unsupported");
+    Object property = getPropertyInternal(packageName, null, propertyName);
+    if (property == null) {
+      throw new NameNotFoundException(packageName + ": " + propertyName);
+    }
+    return property;
   }
 
-  /** Stub that will always throw. */
+  /** Returns a property of a component of the app under test, read from its manifest. */
   @Implementation(minSdk = S)
   protected @ClassName("android.content.pm.PackageManager$Property") Object getProperty(
       String propertyName, ComponentName name) throws NameNotFoundException {
-    // TODO: in future read this value from parsed manifest
-    throw new NameNotFoundException("unsupported");
+    Object property = getPropertyInternal(name.getPackageName(), name.getClassName(), propertyName);
+    if (property == null) {
+      throw new NameNotFoundException(name.flattenToShortString() + ": " + propertyName);
+    }
+    return property;
   }
 
   /** Reflector interface for {@link ApplicationPackageManager}'s internals. */

@@ -30,6 +30,7 @@ import android.service.notification.ZenPolicy;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Range;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -227,7 +228,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void areNotificationsEnabled() {
     shadowOf(notificationManager).setNotificationsEnabled(true);
     assertThat(notificationManager.areNotificationsEnabled()).isTrue();
@@ -236,7 +236,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void setAndGetImportance() {
     shadowOf(notificationManager).setImportance(NotificationManager.IMPORTANCE_DEFAULT);
     assertThat(notificationManager.getImportance())
@@ -256,7 +255,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void
       setNotificationPolicyAccessGranted_temporarilyDenyAccess_shouldClearAutomaticZenRules() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
@@ -309,7 +307,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void getAutomaticZenRule_notificationAccessDenied_shouldThrowSecurityException() {
     try {
       notificationManager.getAutomaticZenRule("some_id");
@@ -319,7 +316,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void getAutomaticZenRule_nonexistentId_shouldReturnNull() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     AutomaticZenRule rule =
@@ -336,7 +332,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void getAutomaticZenRules_notificationAccessDenied_shouldThrowSecurityException() {
     try {
       notificationManager.getAutomaticZenRules();
@@ -346,14 +341,12 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void getAutomaticZenRules_noRulesAdded_shouldReturnEmptyMap() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     assertThat(notificationManager.getAutomaticZenRules()).isEmpty();
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void addAutomaticZenRule_notificationAccessDenied_shouldThrowSecurityException() {
     AutomaticZenRule rule =
         new AutomaticZenRule(
@@ -391,7 +384,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void addAutomaticZenRule_oneRule_shouldAddRuleAndReturnId() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
 
@@ -410,7 +402,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void addAutomaticZenRule_twoRules_shouldAddBothRulesAndReturnDifferentIds() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
 
@@ -438,7 +429,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void updateAutomaticZenRule_notificationAccessDenied_shouldThrowSecurityException() {
     AutomaticZenRule rule =
         new AutomaticZenRule(
@@ -455,7 +445,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void updateAutomaticZenRule_nonexistentId_shouldThrowSecurityException() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     AutomaticZenRule rule =
@@ -487,7 +476,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void updateAutomaticZenRule_existingId_shouldUpdateRuleAndReturnTrue() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     AutomaticZenRule rule1 =
@@ -565,7 +553,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void removeAutomaticZenRule_notificationAccessDenied_shouldThrowSecurityException() {
     try {
       notificationManager.removeAutomaticZenRule("some_id");
@@ -575,7 +562,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void removeAutomaticZenRule_nonexistentId_shouldAndReturnFalse() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     AutomaticZenRule rule =
@@ -594,7 +580,6 @@ public class ShadowNotificationManagerTest {
   }
 
   @Test
-  @Config(minSdk = Build.VERSION_CODES.N)
   public void removeAutomaticZenRule_existingId_shouldRemoveRuleAndReturnTrue() {
     shadowOf(notificationManager).setNotificationPolicyAccessGranted(true);
     AutomaticZenRule rule1 =
@@ -741,15 +726,17 @@ public class ShadowNotificationManagerTest {
   @Test
   @Config(minSdk = Config.OLDEST_SDK)
   public void testNotify_setsPostTime() {
-    long startTimeMillis = ShadowSystem.currentTimeMillis();
-
-    ShadowSystemClock.advanceBy(Duration.ofSeconds(1)); // Now startTimeMillis + 1000.
+    long beforeFirst = ShadowSystem.currentTimeMillis();
     notificationManager.notify(1, notification1);
-    ShadowSystemClock.advanceBy(Duration.ofSeconds(1)); // Now startTimeMillis + 2000.
+    long afterFirst = ShadowSystem.currentTimeMillis();
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
     notificationManager.notify(2, notification2);
+    long afterSecond = ShadowSystem.currentTimeMillis();
 
-    assertThat(getStatusBarNotification(1).getPostTime()).isEqualTo(startTimeMillis + 1000);
-    assertThat(getStatusBarNotification(2).getPostTime()).isEqualTo(startTimeMillis + 2000);
+    long firstPostTime = getStatusBarNotification(1).getPostTime();
+    assertThat(firstPostTime).isIn(Range.closed(beforeFirst, afterFirst));
+    assertThat(getStatusBarNotification(2).getPostTime())
+        .isIn(Range.closed(firstPostTime, afterSecond));
   }
 
   @Test

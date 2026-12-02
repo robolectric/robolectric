@@ -6,10 +6,10 @@ val robolectricVersion = providers.gradleProperty("robolectricVersion").get()
 
 android {
   namespace = "org.robolectric.releasecheck"
-  compileSdk = 37
+  compileSdk { version = release(37) { minorApiLevel = 1 } }
 
   defaultConfig {
-    minSdk = 23
+    minSdk = 24
     targetSdk = 36
   }
 }

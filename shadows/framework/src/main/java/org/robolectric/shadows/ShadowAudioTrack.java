@@ -3,7 +3,6 @@ package org.robolectric.shadows;
 import static android.media.AudioTrack.ERROR_DEAD_OBJECT;
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -17,7 +16,6 @@ import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.shadow.api.Shadow.directlyOn;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
-import android.annotation.RequiresApi;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
@@ -190,7 +188,6 @@ public class ShadowAudioTrack {
    *
    * @param routedDevice The route device, or null to reset it to unknown.
    */
-  @RequiresApi(N)
   public static void setRoutedDevice(@Nullable AudioDeviceInfo routedDevice) {
     if (Objects.equals(routedDevice, ShadowAudioTrack.routedDevice)) {
       return;
@@ -201,7 +198,7 @@ public class ShadowAudioTrack {
     }
   }
 
-  @Implementation(minSdk = N, maxSdk = P)
+  @Implementation(maxSdk = P)
   protected static int native_get_FCC_8() {
     // Return the value hard-coded in native code:
     // https://cs.android.com/android/platform/superproject/+/android-7.1.1_r41:system/media/audio/include/system/audio.h;l=42;drc=57a4158dc4c4ce62bc6a2b8a0072ba43305548d4
@@ -242,7 +239,7 @@ public class ShadowAudioTrack {
     return minBufferSize;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected int native_get_buffer_size_frames() {
     return bufferSizeInFrames;
   }
@@ -254,7 +251,7 @@ public class ShadowAudioTrack {
             : buffSizeInBytes;
   }
 
-  @Implementation(minSdk = N, maxSdk = O_MR1)
+  @Implementation(maxSdk = O_MR1)
   protected int native_setup(
       Object /*WeakReference<AudioTrack>*/ audioTrack,
       Object /*AudioAttributes*/ attributes,
@@ -455,12 +452,12 @@ public class ShadowAudioTrack {
     return audioData.length;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected AudioDeviceInfo getRoutedDevice() {
     return routedDevice;
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void addOnRoutingChangedListener(
       @Nonnull OnRoutingChangedListener listener, Handler handler) {
     OnRoutingChangedListenerInfo listenerInfo =
@@ -471,7 +468,7 @@ public class ShadowAudioTrack {
     }
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   protected void removeOnRoutingChangedListener(@Nonnull OnRoutingChangedListener listener) {
     onRoutingChangedListeners.removeIf(
         registeredListener -> registeredListener.listener.equals(listener));

@@ -392,7 +392,12 @@ jobs:
           SONATYPE_LOGIN: ${{ secrets.SONATYPE_LOGIN }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: ./gradlew -p .github/release-check test --stacktrace "-ProbolectricVersion=$VERSION"
+        # The Portal can take longer than Gradle's 30 s default to serve staged files, so wait up to
+        # 5 minutes for each response.
+        run: >-
+          ./gradlew -p .github/release-check test --stacktrace "-ProbolectricVersion=$VERSION"
+          -Dorg.gradle.internal.http.connectionTimeout=300000
+          -Dorg.gradle.internal.http.socketTimeout=300000
 
       - name: Upload test results
         if: always()

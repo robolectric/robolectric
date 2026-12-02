@@ -29,6 +29,7 @@ import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.ViewRootImpl;
 import android.view.WindowManager;
+import android.view.WindowManagerGlobal;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
@@ -76,6 +77,11 @@ public class ActivityController<T extends Activity>
   private org.robolectric.shadows.ActivityReflector activityReflector;
   private IBinder shareableActivityToken;
   private LifecycleState currentState = LifecycleState.INITIAL;
+  private boolean pendingStoppedConfigurationChange;
+  // Set when a stopped activity that had a window is recreated, since the window of the recreated
+  // activity is added when it is next resumed, as ActivityThread#handleResumeActivity does.
+  private boolean attachWindowOnResume;
+  private boolean isTopResumed;
 
   public static <T extends Activity> ActivityController<T> of(
       T activity, Intent intent, @Nullable Bundle activityOptions) {
@@ -157,6 +163,9 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> restart() {
+    if (applyPendingStoppedConfigurationChange()) {
+      return this;
+    }
     invokeWhilePaused(() -> {
       if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
         activityReflector.performRestart();
@@ -171,6 +180,9 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> start() {
+    if (applyPendingStoppedConfigurationChange()) {
+      return this;
+    }
     // Start and stop are tricky cases. Unlike other lifecycle methods such as
     // Instrumentation#callActivityOnPause calls Activity#performPause, Activity#performStop calls
     // Instrumentation#callActivityOnStop internally so the dependency direction is the opposite.
@@ -197,6 +209,7 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> resume() {
+    applyPendingStoppedConfigurationChange();
     invokeWhilePaused(() -> {
       if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
         activityReflector.performResume();
@@ -204,8 +217,34 @@ public class ActivityController<T extends Activity>
         activityReflector.performResume(true, "resume()");
       }
       currentState = LifecycleState.RESUMED;
+      if (attachWindowOnResume) {
+        attachWindowOnResume = false;
+        attachWindow();
+      }
     });
     return this;
+  }
+
+  /**
+   * Applies a configuration change that was deferred while the activity was stopped, as Android
+   * does when a stopped activity becomes visible again. Returns whether the activity was recreated,
+   * in which case the recreated activity has already been started.
+   */
+  private boolean applyPendingStoppedConfigurationChange() {
+    if (currentState != LifecycleState.STOPPED || !pendingStoppedConfigurationChange) {
+      return false;
+    }
+    pendingStoppedConfigurationChange = false;
+    // The configuration may have changed again or reverted while stopped.
+    Configuration configuration = new Configuration(component.getResources().getConfiguration());
+    int changes =
+        reflector(ActivityReflector.class, component).getCurrentConfig().diff(configuration);
+    if (changes == 0) {
+      return false;
+    }
+    T stoppedActivity = component;
+    applyConfigurationChange(configuration, changes, /* restartingStoppedActivity= */ true);
+    return component != stoppedActivity;
   }
 
   public ActivityController<T> postResume() {
@@ -222,18 +261,15 @@ public class ActivityController<T extends Activity>
     if (RuntimeEnvironment.getApiLevel() < Q) {
       return this;
     }
-    invokeWhilePaused(() ->
-        activityReflector.performTopResumedActivityChanged(isTop, "topStateChangedWhenResumed"));
+    invokeWhilePaused(() -> {
+      activityReflector.performTopResumedActivityChanged(isTop, "topStateChangedWhenResumed");
+      isTopResumed = isTop;
+    });
     return this;
   }
 
   public ActivityController<T> visible() {
-    shadowMainLooper.runPaused(() -> {
-      // emulate logic of ActivityThread#handleResumeActivity
-      component.getWindow().getAttributes().type = WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
-      activityReflector.setDecor(component.getWindow().getDecorView());
-      activityReflector.makeVisible();
-    });
+    shadowMainLooper.runPaused(this::attachWindow);
 
     shadowMainLooper.idleIfPaused();
     ViewRootImpl root = getViewRoot();
@@ -243,6 +279,13 @@ public class ActivityController<T extends Activity>
       shadowMainLooper.idleIfPaused();
     }
     return this;
+  }
+
+  private void attachWindow() {
+    // emulate logic of ActivityThread#handleResumeActivity
+    component.getWindow().getAttributes().type = WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
+    activityReflector.setDecor(component.getWindow().getDecorView());
+    activityReflector.makeVisible();
   }
 
   private ViewRootImpl getViewRoot() {
@@ -322,6 +365,10 @@ public class ActivityController<T extends Activity>
       WindowManager windowManager = component.getWindowManager();
       windowManager.removeViewImmediate(component.getWindow().getDecorView());
     }
+    // Then remove the windows the activity still owns, such as dialogs and popups left showing, as
+    // ActivityThread.handleDestroyActivity does. A device also logs each as a leaked window, at
+    // error level; a null name skips that, as a dialog left open is common and harmless in a test.
+    WindowManagerGlobal.getInstance().closeAll(component.getActivityToken(), null, null);
     if (RuntimeEnvironment.getApiLevel() >= O_MR1) {
       // Starting Android O_MR1, there is a leak in Android where `ContextImpl` holds on to the
       // activity after being destroyed. This "fixes" the leak in Robolectric only, and will be
@@ -394,6 +441,10 @@ public class ActivityController<T extends Activity>
    * Activity#onConfigurationChanged(Configuration)} will be called. Otherwise, the activity is
    * recreated as described <a
    * href="https://developer.android.com/guide/topics/resources/runtime-changes.html">here</a>.
+   * Setting {@code robolectric.useLegacyConfigurationChange} to true restores the behavior from
+   * before these matched Android: the change is applied right away even to a stopped activity, and
+   * the recreated activity is always resumed and reported as top resumed, without a window, and is
+   * not destroyed if it finishes while it is being recreated.
    *
    * <p>Typically configuration should be applied using {@link RuntimeEnvironment#setQualifiers} and
    * then propagated to the activity controller, e.g.
@@ -451,7 +502,18 @@ public class ActivityController<T extends Activity>
   public ActivityController<T> configurationChange(
       Configuration newConfiguration, DisplayMetrics newMetrics, @Config int changedConfig) {
     component.getResources().updateConfiguration(newConfiguration, newMetrics);
+    if (currentState == LifecycleState.STOPPED
+        && RuntimeEnvironment.getApiLevel() >= O
+        && !Boolean.getBoolean("robolectric.useLegacyConfigurationChange")) {
+      pendingStoppedConfigurationChange = true;
+      return this;
+    }
+    return applyConfigurationChange(
+        newConfiguration, changedConfig, /* restartingStoppedActivity= */ false);
+  }
 
+  private ActivityController<T> applyConfigurationChange(
+      Configuration newConfiguration, int changedConfig, boolean restartingStoppedActivity) {
     int filteredChanges = filterConfigChanges(changedConfig);
     // TODO: throw on changedConfig == 0 since it non-intuitively calls onConfigurationChanged
 
@@ -493,6 +555,10 @@ public class ActivityController<T extends Activity>
 
       return this;
     } else {
+      final boolean legacy = Boolean.getBoolean("robolectric.useLegacyConfigurationChange");
+      final boolean wasStopped = !legacy && currentState == LifecycleState.STOPPED;
+      final boolean wasResumed = currentState == LifecycleState.RESUMED;
+      final boolean wasVisible = this.activityReflector.getWindowAdded();
       final Bundle recreatedActivityOptions = getRecreatedActivityOptions();
       @SuppressWarnings("unchecked")
       final T recreatedActivity = (T) ReflectionHelpers.callConstructor(component.getClass());
@@ -513,14 +579,18 @@ public class ActivityController<T extends Activity>
         // See
         // https://developer.android.com/reference/android/app/Activity#onSaveInstanceState(android.os.Bundle) for documentation explained.
         // And see ActivityThread#callActivityOnStop for related code.
-        getInstrumentation().callActivityOnPause(component);
-        if (RuntimeEnvironment.getApiLevel() < P) {
+        if (wasStopped) {
           this.activityReflector.performSaveInstanceState(outState);
-          // API from N to O_MR1(both including)
-          this.activityReflector.performStop(true);
         } else {
-          this.activityReflector.performStop(true, "configurationChange");
-          this.activityReflector.performSaveInstanceState(outState);
+          getInstrumentation().callActivityOnPause(component);
+          if (RuntimeEnvironment.getApiLevel() < P) {
+            this.activityReflector.performSaveInstanceState(outState);
+            // API from N to O_MR1(both including)
+            this.activityReflector.performStop(true);
+          } else {
+            this.activityReflector.performStop(true, "configurationChange");
+            this.activityReflector.performSaveInstanceState(outState);
+          }
         }
 
         // This is the true and complete retained state, including loaders and retained
@@ -576,31 +646,82 @@ public class ActivityController<T extends Activity>
 
         // Create lifecycle
         getInstrumentation().callActivityOnCreate(recreatedActivity, outState);
+        currentState = LifecycleState.CREATED;
+        if (!legacy && recreatedActivity.isFinishing()) {
+          destroyRecreatedActivity();
+          return;
+        }
 
         if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
-
           activityReflector.performStart();
-
         } else {
           activityReflector.performStart("configurationChange");
         }
 
         getInstrumentation().callActivityOnRestoreInstanceState(recreatedActivity, outState);
         activityReflector.onPostCreate(outState);
+        currentState = LifecycleState.STARTED;
+        if (!legacy && recreatedActivity.isFinishing()) {
+          destroyRecreatedActivity();
+          return;
+        }
+        if (wasStopped) {
+          if (wasVisible) {
+            attachWindowOnResume = true;
+          }
+          if (!restartingStoppedActivity) {
+            performStop("configurationChange");
+            currentState = LifecycleState.STOPPED;
+          }
+          return;
+        }
         if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
           activityReflector.performResume();
         } else {
           activityReflector.performResume(true, "configurationChange");
         }
         activityReflector.onPostResume();
-        // TODO: Call visible() too.
-        if (RuntimeEnvironment.getApiLevel() >= Q) {
+        currentState = LifecycleState.RESUMED;
+        if (!legacy && recreatedActivity.isFinishing()) {
+          destroyRecreatedActivity();
+          return;
+        }
+        if (RuntimeEnvironment.getApiLevel() >= Q && (legacy || (wasResumed && isTopResumed))) {
           activityReflector.performTopResumedActivityChanged(true, "configurationChange");
+          if (!legacy && recreatedActivity.isFinishing()) {
+            activityReflector.performTopResumedActivityChanged(false, "configurationChange");
+            destroyRecreatedActivity();
+            return;
+          }
+        }
+        if (!legacy && wasVisible && component == recreatedActivity) {
+          attachWindow();
         }
       });
     }
 
     return this;
+  }
+
+  private void destroyRecreatedActivity() {
+    if (currentState == LifecycleState.RESUMED) {
+      getInstrumentation().callActivityOnPause(component);
+    }
+    if (currentState == LifecycleState.RESUMED || currentState == LifecycleState.STARTED) {
+      performStop("configurationChange");
+    }
+    getInstrumentation().callActivityOnDestroy(component);
+    makeActivityEligibleForGc();
+    currentState = LifecycleState.DESTROYED;
+    isTopResumed = false;
+  }
+
+  private void performStop(String reason) {
+    if (RuntimeEnvironment.getApiLevel() <= O_MR1) {
+      activityReflector.performStop(true);
+    } else {
+      activityReflector.performStop(true, reason);
+    }
   }
 
   /**

@@ -81,13 +81,15 @@ final class DisplayChanges {
   }
 
   /**
-   * Applies the current configuration to an activity, and makes it visible if that recreates it,
-   * which {@link ActivityController#configurationChange()} doesn't do.
+   * Applies the current configuration to an activity. With {@code
+   * robolectric.useLegacyConfigurationChange}, {@link ActivityController#configurationChange()}
+   * doesn't attach the window of an activity it recreates, so attach it here as before.
    */
   private static void changeConfiguration(ActivityController<?> controller) {
     Activity activity = controller.get();
     controller.configurationChange();
-    if (controller.get() != activity) {
+    if (Boolean.getBoolean("robolectric.useLegacyConfigurationChange")
+        && controller.get() != activity) {
       controller.visible();
     }
   }

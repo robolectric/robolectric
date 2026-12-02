@@ -2,8 +2,11 @@ package org.robolectric.internal;
 
 import static java.util.Collections.emptyList;
 
+import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableList;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
 import org.robolectric.annotation.Config;
 import org.robolectric.res.Fs;
@@ -22,6 +25,7 @@ public class DefaultManifestFactory implements ManifestFactory {
     Path manifestFile = getFileFromProperty("android_merged_manifest");
     Path apkFile = getFileFromProperty("android_resource_apk");
     String packageName = properties.getProperty("android_custom_package");
+    List<Path> splitApkFiles = getFilesFromProperty("android_split_resource_apks");
 
     String manifestConfig = config.manifest();
     if (Config.NONE.equals(manifestConfig)) {
@@ -31,7 +35,8 @@ public class DefaultManifestFactory implements ManifestFactory {
       manifestFile = getResource(manifestConfig);
     }
 
-    return new ManifestIdentifier(packageName, manifestFile, null, null, emptyList(), apkFile);
+    return new ManifestIdentifier(
+        packageName, manifestFile, null, null, emptyList(), apkFile, splitApkFiles);
   }
 
   private Path getResource(String pathStr) {
@@ -50,5 +55,18 @@ public class DefaultManifestFactory implements ManifestFactory {
     }
 
     return Fs.fromUrl(path);
+  }
+
+  private ImmutableList<Path> getFilesFromProperty(String propertyName) {
+    String paths = properties.getProperty(propertyName);
+    if (paths == null || paths.isEmpty()) {
+      return ImmutableList.of();
+    }
+
+    ImmutableList.Builder<Path> result = ImmutableList.builder();
+    for (String entry : Splitter.on(',').trimResults().omitEmptyStrings().split(paths)) {
+      result.add(Fs.fromUrl(entry));
+    }
+    return result.build();
   }
 }

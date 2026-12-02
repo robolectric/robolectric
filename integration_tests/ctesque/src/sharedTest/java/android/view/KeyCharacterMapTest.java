@@ -45,6 +45,30 @@ public final class KeyCharacterMapTest {
   }
 
   @Test
+  public void testGetWithShift() {
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_A, 0)).isEqualTo('a');
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_A, KeyEvent.META_SHIFT_ON)).isEqualTo('A');
+  }
+
+  @Test
+  public void testGetWithCtrlAltOrMeta_hasNoCharacter() {
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)).isEqualTo(0);
+    assertThat(
+            keyCharacterMap.get(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON))
+        .isEqualTo(0);
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_1, KeyEvent.META_ALT_ON)).isEqualTo(0);
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_A, KeyEvent.META_META_ON)).isEqualTo(0);
+  }
+
+  @Test
+  public void testUnicodeCharOfCtrlChord_isZero() {
+    KeyEvent event =
+        new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON);
+
+    assertThat(event.getUnicodeChar()).isEqualTo(0);
+  }
+
+  @Test
   public void testGetKeyboardType() {
     assertThat(keyCharacterMap.getKeyboardType()).isEqualTo(KeyCharacterMap.FULL);
   }

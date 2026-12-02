@@ -7,12 +7,12 @@ plugins {
 }
 
 android {
-  compileSdk = 37
+  compileSdk { version = release(37) { minorApiLevel = 1 } }
   namespace = "org.robolectric.integration.axt"
 
   defaultConfig {
     testApplicationId = "org.robolectric.integrationtests.axt"
-    minSdk = 23
+    minSdk = 24
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     testInstrumentationRunnerArguments["useTestStorageService"] = "true"
   }

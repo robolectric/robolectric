@@ -1046,7 +1046,7 @@ public class ShadowLocationManager {
     }
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected boolean registerGnssStatusCallback(GnssStatus.Callback callback, Handler handler) {
     if (handler == null) {
       handler = new Handler();
@@ -1065,7 +1065,7 @@ public class ShadowLocationManager {
     return true;
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void unregisterGnssStatusCallback(GnssStatus.Callback listener) {
     synchronized (gnssStatusTransports) {
       Iterables.removeIf(gnssStatusTransports, transport -> transport.getListener() == listener);
@@ -1073,7 +1073,6 @@ public class ShadowLocationManager {
   }
 
   /** Simulates a GNSS status started event. */
-  @RequiresApi(VERSION_CODES.N)
   public void simulateGnssStatusStarted() {
     List<GnssStatusCallbackTransport> transports;
     synchronized (gnssStatusTransports) {
@@ -1086,7 +1085,6 @@ public class ShadowLocationManager {
   }
 
   /** Simulates a GNSS status first fix event. */
-  @RequiresApi(VERSION_CODES.N)
   public void simulateGnssStatusFirstFix(int ttff) {
     List<GnssStatusCallbackTransport> transports;
     synchronized (gnssStatusTransports) {
@@ -1099,7 +1097,6 @@ public class ShadowLocationManager {
   }
 
   /** Simulates a GNSS status event. */
-  @RequiresApi(VERSION_CODES.N)
   public void simulateGnssStatus(GnssStatus status) {
     List<GnssStatusCallbackTransport> transports;
     synchronized (gnssStatusTransports) {
@@ -1115,13 +1112,11 @@ public class ShadowLocationManager {
    * @deprecated Use {@link #simulateGnssStatus(GnssStatus)} instead.
    */
   @Deprecated
-  @RequiresApi(VERSION_CODES.N)
   public void sendGnssStatus(GnssStatus status) {
     simulateGnssStatus(status);
   }
 
   /** Simulates a GNSS status stopped event. */
-  @RequiresApi(VERSION_CODES.N)
   public void simulateGnssStatusStopped() {
     List<GnssStatusCallbackTransport> transports;
     synchronized (gnssStatusTransports) {
@@ -1148,7 +1143,7 @@ public class ShadowLocationManager {
     return gnssCapabilities;
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected boolean addNmeaListener(OnNmeaMessageListener listener, Handler handler) {
     if (handler == null) {
       handler = new Handler();
@@ -1167,7 +1162,7 @@ public class ShadowLocationManager {
     return true;
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void removeNmeaListener(OnNmeaMessageListener listener) {
     synchronized (nmeaMessageTransports) {
       Iterables.removeIf(nmeaMessageTransports, transport -> transport.getListener() == listener);
@@ -1196,7 +1191,7 @@ public class ShadowLocationManager {
     simulateNmeaMessage(message, timestamp);
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected boolean registerGnssMeasurementsCallback(
       GnssMeasurementsEvent.Callback listener, Handler handler) {
     if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.R) {
@@ -1215,8 +1210,8 @@ public class ShadowLocationManager {
   protected boolean registerGnssMeasurementsCallback(
       @ClassName("android.location.GnssRequest") Object request,
       Executor executor,
-      @ClassName("android.location.GnssMeasurementsEvent$Callback") Object callback) {
-    return registerGnssMeasurementsCallback(executor, (GnssMeasurementsEvent.Callback) callback);
+      GnssMeasurementsEvent.Callback callback) {
+    return registerGnssMeasurementsCallback(executor, callback);
   }
 
   @Implementation(minSdk = VERSION_CODES.S, methodName = "registerGnssMeasurementsCallback")
@@ -1224,8 +1219,8 @@ public class ShadowLocationManager {
   protected boolean registerGnssMeasurementsCallbackFromS(
       @ClassName("android.location.GnssMeasurementRequest") Object request,
       Executor executor,
-      @ClassName("android.location.GnssMeasurementsEvent$Callback") Object callback) {
-    return registerGnssMeasurementsCallback(executor, (GnssMeasurementsEvent.Callback) callback);
+      GnssMeasurementsEvent.Callback callback) {
+    return registerGnssMeasurementsCallback(executor, callback);
   }
 
   @Implementation(minSdk = VERSION_CODES.R)
@@ -1240,7 +1235,7 @@ public class ShadowLocationManager {
     return true;
   }
 
-  @Implementation(minSdk = VERSION_CODES.N)
+  @Implementation
   protected void unregisterGnssMeasurementsCallback(GnssMeasurementsEvent.Callback listener) {
     synchronized (gnssMeasurementTransports) {
       Iterables.removeIf(

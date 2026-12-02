@@ -221,6 +221,12 @@ public class ShadowKeyCharacterMap {
 
   @Implementation
   protected static char nativeGetCharacter(long ptr, int keyCode, int metaState) {
+    // Imitating KeyCharacterMap::matchesMetaState: a key's behaviors only match Ctrl, Alt or Meta
+    // when they name them, and the keys modelled here have none that do, so a chord such as Ctrl+A
+    // has no character and a text field treats it as a shortcut.
+    if ((metaState & (KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON)) != 0) {
+      return 0;
+    }
     boolean metaShiftOn = (metaState & KeyEvent.META_SHIFT_ON) != 0;
     Character character = KEY_CODE_TO_CHAR.get(keyCode);
     if (character == null) {

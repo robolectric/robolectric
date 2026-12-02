@@ -32,7 +32,7 @@ import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
 import static android.content.res.Configuration.UI_MODE_TYPE_APPLIANCE;
 import static android.content.res.Configuration.UI_MODE_TYPE_MASK;
 import static android.content.res.Configuration.UI_MODE_TYPE_NORMAL;
-import static android.os.Build.VERSION_CODES.N;
+import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static android.view.Surface.ROTATION_0;
@@ -301,6 +301,19 @@ public class BootstrapTest {
   }
 
   @Test
+  @Config(maxSdk = N_MR1)
+  public void applyQualifiers_beforeO_ignoresColorModeQualifiers() {
+    Bootstrap.applyQualifiers(
+        "w393dp-h851dp-normal-long-notround-any-highdr-440dpi-keyshidden-nonav",
+        RuntimeEnvironment.getApiLevel(),
+        configuration,
+        displayMetrics);
+
+    assertThat(configuration.screenWidthDp).isEqualTo(393);
+    assertThat(configuration.densityDpi).isEqualTo(440);
+  }
+
+  @Test
   @Config(minSdk = 25)
   public void applyQualifiers_shouldSetLocaleScript() {
     Bootstrap.applyQualifiers(
@@ -398,7 +411,6 @@ public class BootstrapTest {
   }
 
   @Test
-  @Config(minSdk = N)
   public void testUpdateDisplayResourcesWithDifferentLocale() {
     Locale locale = Locale.forLanguageTag("en-IN");
     RuntimeEnvironment.setQualifiers("ar");

@@ -14,6 +14,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.Dialog;
 import android.app.Fragment;
 import android.app.WindowConfiguration;
 import android.content.ComponentName;
@@ -25,16 +26,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 import android.view.ContextThemeWrapper;
+import android.view.View;
 import android.view.ViewRootImpl;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.WindowManagerGlobal;
 import android.widget.LinearLayout;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import org.junit.Before;
 import org.junit.Rule;
@@ -48,6 +53,7 @@ import org.robolectric.annotation.LooperMode;
 import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadows.ActivityReflector;
 import org.robolectric.shadows.ShadowDisplayManager;
+import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowWindowManagerImpl;
 import org.robolectric.util.Scheduler;
@@ -212,6 +218,53 @@ public class ActivityControllerTest {
     controller.pause().stop().destroy();
     assertThat(shadowWindowManager.getViews())
         .doesNotContain(controller.get().getWindow().getDecorView());
+  }
+
+  @Test
+  public void destroy_removesUndismissedDialogs() {
+    controller.create().start().resume().visible();
+    Dialog dialog = new Dialog(controller.get());
+    dialog.show();
+    shadowMainLooper().idle();
+    View dialogDecorView = dialog.getWindow().getDecorView();
+    assertThat(dialogDecorView.isAttachedToWindow()).isTrue();
+
+    controller.pause().stop().destroy();
+    shadowMainLooper().idle();
+
+    assertThat(dialogDecorView.isAttachedToWindow()).isFalse();
+    assertThat(WindowManagerGlobal.getInstance().getViewRootNames()).isEmpty();
+  }
+
+  @Test
+  public void destroy_withUndismissedDialog_logsNoError() {
+    controller.create().start().resume().visible();
+    new Dialog(controller.get()).show();
+    shadowMainLooper().idle();
+
+    controller.pause().stop().destroy();
+    shadowMainLooper().idle();
+
+    assertThat(
+            ShadowLog.getLogs().stream()
+                .filter(log -> log.type >= Log.ERROR)
+                .map(log -> log.tag + ": " + log.msg)
+                .collect(Collectors.toList()))
+        .isEmpty();
+  }
+
+  @Test
+  public void destroy_keepsOtherActivitiesDialogs() {
+    ActivityController<Activity> other = Robolectric.buildActivity(Activity.class).setup();
+    Dialog otherDialog = new Dialog(other.get());
+    otherDialog.show();
+    shadowMainLooper().idle();
+
+    controller.setup().pause().stop().destroy();
+    shadowMainLooper().idle();
+
+    assertThat(otherDialog.getWindow().getDecorView().isAttachedToWindow()).isTrue();
+    assertThat(otherDialog.isShowing()).isTrue();
   }
 
   @Test
@@ -398,6 +451,303 @@ public class ActivityControllerTest {
     nightController.configurationChange();
 
     assertThat(nightController.get()).isSameInstanceAs(activity);
+  }
+
+  @Test
+  public void configurationChange_whenRecreated_showsTheNewActivity() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    AtomicBoolean postedTaskRan = new AtomicBoolean(false);
+    new Handler(Looper.getMainLooper()).post(() -> postedTaskRan.set(true));
+    configController.configurationChange();
+
+    View decorView = configController.get().getWindow().getDecorView();
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(decorView.isAttachedToWindow()).isFalse();
+    assertThat(postedTaskRan.get()).isFalse();
+
+    shadowMainLooper().idle();
+    assertThat(decorView.isAttachedToWindow()).isTrue();
+    assertThat(decorView.getWidth()).isGreaterThan(decorView.getHeight());
+    assertThat(postedTaskRan.get()).isTrue();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_whenRecreatedActivityFinishes_doesNotShowIt() {
+    ActivityController<FinishingOnRecreationActivity> configController =
+        Robolectric.buildActivity(FinishingOnRecreationActivity.class).setup();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get().isFinishing()).isTrue();
+    assertThat(configController.get().isDestroyed()).isTrue();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+    assertThat(configController.get().resumed).isFalse();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_whenActivityFinishesOnResume_doesNotShowIt() {
+    ActivityController<FinishingOnResumeActivity> configController =
+        Robolectric.buildActivity(FinishingOnResumeActivity.class).setup();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get().isFinishing()).isTrue();
+    assertThat(configController.get().isDestroyed()).isTrue();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+    assertThat(configController.get().receivedTopResumed).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStopped_defersRecreationUntilRestart() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+    transcript.clear();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get()).isSameInstanceAs(activity);
+    assertThat(transcript).isEmpty();
+
+    configController.restart();
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().getResources().getConfiguration().orientation)
+        .isEqualTo(Configuration.ORIENTATION_LANDSCAPE);
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+    assertThat(transcript).doesNotContain("onResume");
+
+    configController.resume().visible();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isTrue();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_withLegacyFlag_resumesRecreatedActivityWithoutWindow() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_withLegacyFlag_whenStopped_recreatesRightAway() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_withLegacyFlag_doesNotDestroyFinishingRecreatedActivity() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<FinishingOnRecreationActivity> configController =
+        Robolectric.buildActivity(FinishingOnRecreationActivity.class).setup();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().isFinishing()).isTrue();
+    assertThat(configController.get().isDestroyed()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = Q, qualifiers = "port")
+  public void configurationChange_withLegacyFlag_whenNotTopResumed_reportsTopResumed() {
+    setSystemPropertyRule.set("robolectric.useLegacyConfigurationChange", "true");
+    ActivityController<TopResumedActivity> configController =
+        Robolectric.buildActivity(TopResumedActivity.class).setup().topActivityResumed(false);
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().receivedTopResumed).isTrue();
+  }
+
+  @Test
+  @Config(qualifiers = "port")
+  public void configurationChange_whenStopped_recreatedActivityHasWindowWhenResumed() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.restart().resume();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStopped_isAppliedByStart() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.start();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().getResources().getConfiguration().orientation)
+        .isEqualTo(Configuration.ORIENTATION_LANDSCAPE);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStopped_isAppliedByResume() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+    MyActivity activity = configController.get();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    configController.resume();
+
+    assertThat(configController.get()).isNotSameInstanceAs(activity);
+    assertThat(configController.get().isResumed()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O, qualifiers = "port")
+  public void configurationChange_whenStoppedAndRecreatedActivityFinishes_doesNotResumeIt() {
+    ActivityController<FinishingOnRecreationActivity> configController =
+        Robolectric.buildActivity(FinishingOnRecreationActivity.class).setup();
+    configController.pause().stop();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange().restart();
+
+    assertThat(configController.get().isFinishing()).isTrue();
+    assertThat(configController.get().isDestroyed()).isTrue();
+    assertThat(configController.get().resumed).isFalse();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+  }
+
+  @Test
+  @Config(maxSdk = VERSION_CODES.N_MR1, qualifiers = "port")
+  public void configurationChange_whenStopped_doesNotShowRecreatedActivity() {
+    ActivityController<MyActivity> configController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    configController.pause().stop();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isFalse();
+    assertThat(configController.get().isResumed()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = Q, qualifiers = "port")
+  public void configurationChange_topResumedCallbackPrecedesWindowAttachment() {
+    ActivityController<TopResumedActivity> configController =
+        Robolectric.buildActivity(TopResumedActivity.class).setup();
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+    shadowMainLooper().idle();
+
+    assertThat(configController.get().receivedTopResumed).isTrue();
+    assertThat(configController.get().attachedWhenTopResumed).isFalse();
+    assertThat(configController.get().getWindow().getDecorView().isAttachedToWindow()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = Q, qualifiers = "port")
+  public void configurationChange_whenNotTopResumed_doesNotReportTopResumed() {
+    ActivityController<TopResumedActivity> configController =
+        Robolectric.buildActivity(TopResumedActivity.class).setup().topActivityResumed(false);
+
+    RuntimeEnvironment.setQualifiers("+land");
+    configController.configurationChange();
+
+    assertThat(configController.get().receivedTopResumed).isFalse();
+  }
+
+  public static class FinishingOnRecreationActivity extends Activity {
+    boolean resumed;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      if (savedInstanceState != null) {
+        finish();
+      }
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      resumed = true;
+    }
+  }
+
+  public static class TopResumedActivity extends Activity {
+    boolean receivedTopResumed;
+    boolean attachedWhenTopResumed;
+
+    @Override
+    public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+      super.onTopResumedActivityChanged(isTopResumedActivity);
+      if (isTopResumedActivity) {
+        receivedTopResumed = true;
+        attachedWhenTopResumed = getWindow().getDecorView().isAttachedToWindow();
+      }
+    }
+  }
+
+  public static class FinishingOnResumeActivity extends TopResumedActivity {
+    boolean recreated;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      recreated = savedInstanceState != null;
+    }
+
+    @Override
+    protected void onResume() {
+      super.onResume();
+      if (recreated) {
+        finish();
+      }
+    }
   }
 
   @Test

@@ -1,7 +1,6 @@
 package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -102,7 +101,7 @@ public class ShadowUsbManager {
     return usbAccessories != null && usbAccessories.contains(accessory);
   }
 
-  @Implementation(minSdk = N)
+  @Implementation
   @HiddenApi
   protected void grantPermission(UsbDevice device) {
     grantPermission(device, RuntimeEnvironment.getApplication().getPackageName());
@@ -280,18 +279,16 @@ public class ShadowUsbManager {
 
   @Implementation
   @HiddenApi
-  protected @ClassName("android.hardware.usb.UsbPortStatus") Object getPortStatus(
-      @ClassName("android.hardware.usb.UsbPort") Object port) {
+  protected UsbPortStatus getPortStatus(UsbPort port) {
     return usbPortStatuses.get(port);
   }
 
   @Implementation
   @HiddenApi
-  protected void setPortRoles(
-      @ClassName("android.hardware.usb.UsbPort") Object port, int powerRole, int dataRole) {
+  protected void setPortRoles(UsbPort port, int powerRole, int dataRole) {
     UsbPortStatus status = usbPortStatuses.get(port);
     usbPortStatuses.put(
-        (UsbPort) port,
+        port,
         (UsbPortStatus)
             createUsbPortStatus(
                 status.getCurrentMode(),

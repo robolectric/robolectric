@@ -5,9 +5,9 @@ commons-logging = "1.4.0"
 xml-security = "4.0.4"
 
 # https://developer.android.com/studio/releases
-android-gradle = "9.5.1"
+android-gradle = "9.5.3"
 
-android-tools-common = "32.5.1"
+android-tools-common = "32.5.3"
 
 # The runtime dependency for Android classes when Robolectric tests are run
 androidstubs = "36"
@@ -46,7 +46,7 @@ kotlinx-coroutines = '1.11.0'
 molecule = "2.2.0"
 
 # https://github.com/diffplug/spotless/blob/main/plugin-gradle/CHANGES.md
-spotless-gradle = "8.11.0"
+spotless-gradle = "8.12.0"
 
 # https://detekt.dev/changelog
 detekt-gradle = "2.0.0-alpha.6"
@@ -85,9 +85,11 @@ javax-inject = "1"
 junit4 = "4.13.2"
 # https://github.com/junit-team/junit-framework/releases
 junit-jupiter = "6.1.3"
+# The oldest JUnit the junit-platform engine supports, which it is built against.
+junit5 = "5.14.5"
 
 # https://github.com/google/libphonenumber/releases
-libphonenumber = "9.0.43"
+libphonenumber = "9.0.44"
 
 # https://github.com/mockito/mockito/releases
 mockito = "5.24.0"
@@ -129,7 +131,7 @@ androidx-test-runner = "1.7.0"
 androidx-test-services = "1.6.0"
 
 # https://developer.android.com/jetpack/androidx/releases/compose
-androidx-compose-bom = "2026.09.00"
+androidx-compose-bom = "2026.11.01"
 
 # https://developers.google.com/android/guides/releases
 play-services-basement = "18.0.1"
@@ -163,6 +165,7 @@ auto-value-annotations = { module = "com.google.auto.value:auto-value-annotation
 auto-value = { module = "com.google.auto.value:auto-value", version.ref = "auto-value" }
 
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
+asm-analysis = { module = "org.ow2.asm:asm-analysis", version.ref = "asm" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version.ref = "asm" }
 asm-util = { module = "org.ow2.asm:asm-util", version.ref = "asm" }
 
@@ -190,8 +193,13 @@ icu4j = { module = "com.ibm.icu:icu4j", version.ref = "icu4j" }
 
 junit4 = { module = "junit:junit", version.ref = "junit4" }
 junit-jupiter-bom = { module = "org.junit:junit-bom", version.ref = "junit-jupiter" }
+junit5-bom = { module = "org.junit:junit-bom", version.ref = "junit5" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api" }
+junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }
+junit-platform-engine = { module = "org.junit.platform:junit-platform-engine" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+junit-platform-testkit = { module = "org.junit.platform:junit-platform-testkit" }
 junit-vintage = { module = "org.junit.vintage:junit-vintage-engine" }
 
 javax-annotation-api = { module = "javax.annotation:javax.annotation-api", version.ref = "javax-annotation-api" }
@@ -219,6 +227,7 @@ truth = { module = "com.google.truth:truth", version.ref = "truth" }
 
 mockito = { module = "org.mockito:mockito-core", version.ref = "mockito" }
 mockito-subclass = { module = "org.mockito:mockito-subclass", version.ref = "mockito" }
+mockito-junit-jupiter = { module = "org.mockito:mockito-junit-jupiter", version.ref = "mockito" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
@@ -280,6 +289,7 @@ powermock = ["powermock-module-junit4-rule", "powermock-api-mockito2", "powermoc
 [plugins]
 android-application = { id = "com.android.application", version.ref = "android-gradle" }
 android-library = { id = "com.android.library", version.ref = "android-gradle" }
+android-dynamic-feature = { id = "com.android.dynamic-feature", version.ref = "android-gradle" }
 android-legacy-kapt = { id = "com.android.legacy-kapt", version.ref = "android-gradle" }
 application = { id = "application" }
 detekt = { id = "dev.detekt", version.ref = "detekt-gradle" }

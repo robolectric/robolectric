@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-  compileSdk = 37
+  compileSdk { version = release(37) { minorApiLevel = 1 } }
   namespace = "org.robolectric.integrationtests.ctesque"
 
   defaultConfig {
-    minSdk = 23
+    minSdk = 24
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
