@@ -40,7 +40,6 @@ import android.companion.virtual.camera.VirtualCameraCallback;
 import android.companion.virtual.camera.VirtualCameraConfig;
 import android.companion.virtual.sensor.VirtualSensorCallback;
 import android.companion.virtual.sensor.VirtualSensorConfig;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.ImageFormat;
@@ -70,7 +69,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.WindowManager;
-import androidx.test.core.app.ActivityScenario;
 import com.google.common.util.concurrent.MoreExecutors;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -1378,9 +1376,7 @@ public class ShadowVirtualDeviceManagerTest {
 
   @Test
   @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
-  public void testActivityScenarioLaunchOnVirtualDisplay_setsDeviceIdAndPreservesOnRecreate() {
-    Shadows.shadowOf(context.getPackageManager())
-        .addActivityIfNotPresent(new ComponentName(context, DeviceIdRecordingActivity.class));
+  public void testActivityLaunchOnVirtualDisplay_setsDeviceIdAndPreservesOnRecreate() {
     try (VirtualDevice virtualDevice =
         virtualDeviceManager.createVirtualDevice(
             /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
@@ -1394,18 +1390,14 @@ public class ShadowVirtualDeviceManagerTest {
       Intent intent = new Intent(context, DeviceIdRecordingActivity.class);
       Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
 
-      try (ActivityScenario<DeviceIdRecordingActivity> scenario =
-          ActivityScenario.launch(intent, options)) {
-        scenario.onActivity(activity -> {
-          assertThat(activity.deviceIdInOnCreate).isEqualTo(expectedDeviceId);
-          assertThat(activity.getDeviceId()).isEqualTo(expectedDeviceId);
-        });
+      try (ActivityController<DeviceIdRecordingActivity> controller =
+          Robolectric.buildActivity(DeviceIdRecordingActivity.class, intent, options).setup()) {
+        assertThat(controller.get().deviceIdInOnCreate).isEqualTo(expectedDeviceId);
+        assertThat(controller.get().getDeviceId()).isEqualTo(expectedDeviceId);
 
-        scenario.recreate();
-        scenario.onActivity(activity -> {
-          assertThat(activity.deviceIdInOnCreate).isEqualTo(expectedDeviceId);
-          assertThat(activity.getDeviceId()).isEqualTo(expectedDeviceId);
-        });
+        controller.recreate();
+        assertThat(controller.get().deviceIdInOnCreate).isEqualTo(expectedDeviceId);
+        assertThat(controller.get().getDeviceId()).isEqualTo(expectedDeviceId);
       }
     }
   }
