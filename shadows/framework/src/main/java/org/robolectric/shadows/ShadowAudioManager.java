@@ -758,6 +758,7 @@ public class ShadowAudioManager {
   protected boolean setCommunicationDevice(AudioDeviceInfo communicationDevice) {
     if (!lockCommunicationDevice) {
       this.communicationDevice = communicationDevice;
+      callOnCommunicationDeviceChangedListeners(communicationDevice);
     }
     return !lockCommunicationDevice;
   }
@@ -775,6 +776,7 @@ public class ShadowAudioManager {
   @Implementation(minSdk = S)
   protected void clearCommunicationDevice() {
     this.communicationDevice = null;
+    callOnCommunicationDeviceChangedListeners(null);
   }
 
   @Implementation(minSdk = S)

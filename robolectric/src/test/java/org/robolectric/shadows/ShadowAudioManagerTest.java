@@ -1750,6 +1750,45 @@ public class ShadowAudioManagerTest {
         () -> audioManager.removeOnCommunicationDeviceChangedListener(null));
   }
 
+  @Test
+  @Config(minSdk = S)
+  public void setCommunicationDevice_callsListeners() throws Exception {
+    AudioManager.OnCommunicationDeviceChangedListener mockListener =
+        mock(AudioManager.OnCommunicationDeviceChangedListener.class);
+    AudioDeviceInfo device = createAudioDevice(DEVICE_OUT_BLUETOOTH_SCO);
+
+    audioManager.addOnCommunicationDeviceChangedListener(directExecutor(), mockListener);
+    audioManager.setCommunicationDevice(device);
+
+    verify(mockListener).onCommunicationDeviceChanged(device);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void setCommunicationDevice_whenLocked_doesNotCallListeners() throws Exception {
+    AudioManager.OnCommunicationDeviceChangedListener mockListener =
+        mock(AudioManager.OnCommunicationDeviceChangedListener.class);
+    AudioDeviceInfo device = createAudioDevice(DEVICE_OUT_BLUETOOTH_SCO);
+
+    shadowOf(audioManager).lockCommunicationDevice(true);
+    audioManager.addOnCommunicationDeviceChangedListener(directExecutor(), mockListener);
+    assertThat(audioManager.setCommunicationDevice(device)).isFalse();
+
+    verifyNoMoreInteractions(mockListener);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void clearCommunicationDevice_callsListenersWithNull() {
+    AudioManager.OnCommunicationDeviceChangedListener mockListener =
+        mock(AudioManager.OnCommunicationDeviceChangedListener.class);
+
+    audioManager.addOnCommunicationDeviceChangedListener(directExecutor(), mockListener);
+    audioManager.clearCommunicationDevice();
+
+    verify(mockListener).onCommunicationDeviceChanged(null);
+  }
+
   private static AudioDeviceInfo createAudioDevice(int type) throws ReflectiveOperationException {
     AudioDeviceInfo info = Shadow.newInstanceOf(AudioDeviceInfo.class);
     Field portField = AudioDeviceInfo.class.getDeclaredField("mPort");
