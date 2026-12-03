@@ -53,6 +53,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Provider;
 import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
@@ -127,8 +128,6 @@ import org.robolectric.util.reflector.Static;
 
 @SuppressLint("NewApi")
 public class AndroidTestEnvironment implements TestEnvironment {
-
-  private static final String CONSCRYPT_PROVIDER = "Conscrypt";
 
   /**
    * Constructing Bouncy Castle's provider registers its two thousand or so services, which takes
@@ -319,11 +318,24 @@ public class AndroidTestEnvironment implements TestEnvironment {
   }
 
   /**
+   * Removes every installed Conscrypt provider. Conscrypt registers itself under a name that
+   * depends on its build: "Conscrypt" for the OpenJDK build and "AndroidOpenSSL" for the Android
+   * one, so match on the provider class rather than the name.
+   */
+  private static void removeConscryptProviders() {
+    for (Provider provider : Security.getProviders()) {
+      if (provider.getClass().getName().equals(OpenSSLProvider.class.getName())) {
+        Security.removeProvider(provider.getName());
+      }
+    }
+  }
+
+  /**
    * Installs the JCA providers Android has, in Android's order: Conscrypt first, unless {@link
    * ConscryptMode} is off, then Bouncy Castle, then the AndroidKeyStore providers on S and above.
    */
   private void installSecurityProviders(ConscryptMode.Mode conscryptMode) {
-    Security.removeProvider(CONSCRYPT_PROVIDER);
+    removeConscryptProviders();
     Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
     if (conscryptMode != ConscryptMode.Mode.OFF) {
       OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();
