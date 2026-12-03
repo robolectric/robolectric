@@ -73,14 +73,15 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
   @RealObject private Looper realLooper;
 
+  // Effectively final and non-null after __constructor__ runs.
   private LooperControlService looperControlService;
 
   @Implementation
   protected void __constructor__(boolean quitAllowed) {
     invokeConstructor(Looper.class, realLooper, from(boolean.class, quitAllowed));
 
-    loopingLoopers.add(realLooper);
     looperControlService = new LooperControlService(realLooper);
+    loopingLoopers.add(realLooper);
   }
 
   protected static Collection<Looper> getLoopers() {
@@ -391,9 +392,7 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
   @VisibleForTesting
   synchronized void resetLooperToInitialState() {
-    if (looperControlService != null) {
-      looperControlService.reset();
-    }
+    looperControlService.reset();
   }
 
   @Filter(order = Order.AFTER)
