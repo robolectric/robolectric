@@ -4,6 +4,7 @@ import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.robolectric.Shadows.shadowOf;
@@ -17,6 +18,7 @@ import android.nfc.cardemulation.CardEmulation;
 import android.nfc.cardemulation.PollingFrame;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.MoreExecutors;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -32,6 +34,8 @@ import org.robolectric.util.reflector.ForType;
 public final class ShadowCardEmulationTest {
 
   private static final String TEST_CATEGORY = "test_category";
+  private static final String AID_1 = "A0000000031010";
+  private static final String AID_2 = "A0000000041010";
 
   private Activity activity;
   private CardEmulation cardEmulation;
@@ -175,6 +179,83 @@ public final class ShadowCardEmulationTest {
     assertThat(
             cardEmulation.removePollingLoopPatternFilterForService(
                 service, invalidPollingLoopFilter))
+        .isFalse();
+  }
+
+  @Test
+  public void registerAidsForService_shouldRegisterAids() {
+    assertThat(
+            cardEmulation.registerAidsForService(
+                service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of(AID_1, AID_2)))
+        .isTrue();
+
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT))
+        .containsExactly(AID_1, AID_2);
+  }
+
+  @Test
+  public void registerAidsForService_shouldReplaceAidsOfSameCategory() {
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of(AID_1));
+
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of(AID_2));
+
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT))
+        .containsExactly(AID_2);
+  }
+
+  @Test
+  public void registerAidsForService_shouldKeepCategoriesAndServicesApart() {
+    ComponentName otherService = new ComponentName("other.package", "other_service");
+
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of(AID_1));
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_OTHER, ImmutableList.of(AID_2));
+
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT))
+        .containsExactly(AID_1);
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_OTHER))
+        .containsExactly(AID_2);
+    assertThat(cardEmulation.getAidsForService(otherService, CardEmulation.CATEGORY_PAYMENT))
+        .isNull();
+  }
+
+  @Test
+  public void registerAidsForService_shouldRejectInvalidAid() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            cardEmulation.registerAidsForService(
+                service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of("not an AID")));
+
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT)).isNull();
+  }
+
+  @Test
+  public void getAidsForService_shouldReturnNullWithoutRegisteredAids() {
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT)).isNull();
+  }
+
+  @Test
+  public void removeAidsForService_shouldRemoveAids() {
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_PAYMENT, ImmutableList.of(AID_1));
+    cardEmulation.registerAidsForService(
+        service, CardEmulation.CATEGORY_OTHER, ImmutableList.of(AID_2));
+
+    assertThat(cardEmulation.removeAidsForService(service, CardEmulation.CATEGORY_PAYMENT))
+        .isTrue();
+
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_PAYMENT)).isNull();
+    assertThat(cardEmulation.getAidsForService(service, CardEmulation.CATEGORY_OTHER))
+        .containsExactly(AID_2);
+  }
+
+  @Test
+  public void removeAidsForService_shouldReturnFalseWithoutRegisteredAids() {
+    assertThat(cardEmulation.removeAidsForService(service, CardEmulation.CATEGORY_PAYMENT))
         .isFalse();
   }
 
