@@ -1603,6 +1603,44 @@ public class ShadowAudioManagerTest {
 
   @Test
   @Config(minSdk = S)
+  public void audioManager_activityContextEnabled_devicesSharedAcrossInstances() throws Exception {
+    setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
+
+    AudioManager applicationAudioManager = appContext.getSystemService(AudioManager.class);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    AudioManager activityAudioManager = activity.getSystemService(AudioManager.class);
+    assertThat(activityAudioManager).isNotSameInstanceAs(applicationAudioManager);
+
+    AudioDeviceInfo inputDevice = createAudioDevice(DEVICE_OUT_BLUETOOTH_SCO);
+    AudioDeviceInfo outputDevice = createAudioDevice(DEVICE_OUT_BLUETOOTH_A2DP);
+    AudioDeviceInfo commDevice = createAudioDevice(DEVICE_OUT_BLUETOOTH_SCO);
+
+    AudioDeviceCallback callback = mock(AudioDeviceCallback.class);
+    activityAudioManager.registerAudioDeviceCallback(callback, /* handler= */ null);
+    verify(callback).onAudioDevicesAdded(new AudioDeviceInfo[] {});
+
+    shadowOf(applicationAudioManager)
+        .addInputDevice(inputDevice, /* notifyAudioDeviceCallbacks= */ true);
+    shadowOf(applicationAudioManager)
+        .addOutputDevice(outputDevice, /* notifyAudioDeviceCallbacks= */ true);
+    shadowOf(applicationAudioManager)
+        .setAvailableCommunicationDevices(ImmutableList.of(commDevice));
+    applicationAudioManager.setCommunicationDevice(commDevice);
+
+    assertThat(activityAudioManager.getDevices(AudioManager.GET_DEVICES_INPUTS))
+        .asList()
+        .containsExactly(inputDevice);
+    assertThat(activityAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+        .asList()
+        .containsExactly(outputDevice);
+    assertThat(activityAudioManager.getAvailableCommunicationDevices()).containsExactly(commDevice);
+    assertThat(activityAudioManager.getCommunicationDevice()).isEqualTo(commDevice);
+    verify(callback).onAudioDevicesAdded(new AudioDeviceInfo[] {inputDevice});
+    verify(callback).onAudioDevicesAdded(new AudioDeviceInfo[] {outputDevice});
+  }
+
+  @Test
+  @Config(minSdk = S)
   public void onCommunicationDeviceChangedListener_registerListener_getCalls() throws Exception {
     AudioManager.OnCommunicationDeviceChangedListener mockListener =
         mock(AudioManager.OnCommunicationDeviceChangedListener.class);
