@@ -7,6 +7,7 @@ import static org.robolectric.annotation.processing.validator.SingleClassSubject
 import com.example.objects.Dummy;
 import com.example.objects.ParameterizedDummy;
 import java.util.HashMap;
+import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -129,5 +130,45 @@ public class ImplementsValidatorTest {
 
     assertThat(documentedMethod.getDocumentation())
         .isEqualTo("First sentence.\n\nSecond sentence.\n\nASCII art:\n  *  *  *\n@return null\n");
+  }
+
+  @Test
+  public void unnecessaryReturnTypeMismatchSuppression_shouldNotCompile() {
+    assertAbout(singleClass(sdkCheckProps(), Utils.getClassRootDir(Dummy.class), UNRELEASED))
+        .that(
+            "org.robolectric.annotation.processing.shadows"
+                + ".ShadowUnnecessaryReturnTypeMismatchSuppression")
+        .failsToCompile()
+        .withErrorContaining(
+            "Unnecessary @SuppressWarnings(\"robolectric.ShadowReturnTypeMismatch\"):"
+                + " methodWithReturnType matches the SDK method on every SDK");
+  }
+
+  @Test
+  public void returnTypeMismatchOnEverySdk_shouldNotCompile() {
+    assertAbout(singleClass(sdkCheckProps(), Utils.getClassRootDir(Dummy.class), UNRELEASED))
+        .that("org.robolectric.annotation.processing.shadows.ShadowReturnTypeMismatchOnEverySdk")
+        .failsToCompile()
+        .withErrorContaining(
+            "methodWithParameter differs from the SDK method on every SDK; fix its signature"
+                + " instead of suppressing robolectric.ShadowReturnTypeMismatch");
+  }
+
+  @Test
+  public void suppressedStaticMismatch_shouldNotCompile() {
+    assertAbout(singleClass(sdkCheckProps(), Utils.getClassRootDir(Dummy.class), UNRELEASED))
+        .that("org.robolectric.annotation.processing.shadows.ShadowSuppressedStaticMismatch")
+        .failsToCompile()
+        .withErrorContaining(
+            "@Implementation for methodWithParameter is static unlike the SDK method");
+  }
+
+  private static final SdkInfo UNRELEASED = new SdkInfo(10000, false);
+
+  private static Map<String, String> sdkCheckProps() {
+    HashMap<String, String> props = new HashMap<>();
+    props.put("org.robolectric.annotation.processing.sdkCheckMode", "ERROR");
+    props.put("org.robolectric.annotation.processing.validateCompileSdk", "true");
+    return props;
   }
 }

@@ -129,7 +129,6 @@ public class ShadowSettings {
         new ConcurrentHashMap<>(SECURE_DEFAULTS);
 
     @Implementation(maxSdk = P)
-    @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
     protected static boolean setLocationProviderEnabledForUser(
         ContentResolver cr, String provider, boolean enabled, int uid) {
       return updateEnabledProviders(cr, provider, enabled);
