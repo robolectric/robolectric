@@ -104,7 +104,7 @@ repositories {
 }
 
 dependencies {
-    testImplementation "org.robolectric:robolectric:4.19-SNAPSHOT"
+    testImplementation "org.robolectric:robolectric:4.20-SNAPSHOT"
 }
 ```
 
