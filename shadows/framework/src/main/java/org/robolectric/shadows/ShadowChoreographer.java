@@ -45,7 +45,7 @@ public abstract class ShadowChoreographer {
   private static volatile Duration frameDelay = Duration.ofMillis(getDefaultFrameDelay());
 
   static {
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(frameDelay.toMillis());
     }
   }
@@ -89,7 +89,7 @@ public abstract class ShadowChoreographer {
   public static void setFrameDelay(Duration delay) {
     checkState(!ShadowLooper.looperMode().equals(Mode.LEGACY), "Looper cannot be %s", Mode.LEGACY);
     frameDelay = delay;
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(delay.toMillis());
     }
   }
@@ -233,7 +233,7 @@ public abstract class ShadowChoreographer {
     nextVsyncTimeNanos = 0;
     isPaused = false;
     frameDelay = Duration.ofMillis(getDefaultFrameDelay());
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(frameDelay.toMillis());
     }
     ShadowBackdropFrameRenderer.reset();
