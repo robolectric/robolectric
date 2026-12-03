@@ -70,7 +70,6 @@ public class ShadowMemoryMappedFileS {
   }
 
   @Implementation
-  @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
   public int size() {
     return bytes.length;
   }

@@ -6,6 +6,7 @@ import com.google.auto.common.MoreElements;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.util.Trees;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,8 @@ public class ImplementsValidator extends Validator {
 
   private final ProcessingEnvironment env;
   private final SdkCheckMode sdkCheckMode;
+  static final String RETURN_TYPE_MISMATCH = "robolectric.ShadowReturnTypeMismatch";
+
   private final Kind checkKind;
   private final SdkStore sdkStore;
   private final boolean allowInDev;
@@ -283,6 +286,53 @@ public class ImplementsValidator extends Validator {
       if (problems.any()) {
         problems.recount(messager, methodElement);
       }
+      verifyReturnTypeMismatchSuppression(sdkClassName, methodElement, sdks);
+    }
+  }
+
+  /**
+   * Reports a {@code @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")} that suppresses
+   * nothing, because the method matches the SDK method on every SDK, or that suppresses a mismatch
+   * on every SDK, where the method's signature is simply wrong. The suppression is only for a
+   * method whose SDK signature changed between the SDKs it applies to.
+   */
+  private void verifyReturnTypeMismatchSuppression(
+      String sdkClassName, ExecutableElement methodElement, List<SdkStore.Sdk> sdks) {
+    SuppressWarnings suppressWarnings = methodElement.getAnnotation(SuppressWarnings.class);
+    if (suppressWarnings == null
+        || !Arrays.asList(suppressWarnings.value()).contains(RETURN_TYPE_MISMATCH)) {
+      return;
+    }
+    int sdksWithMethod = 0;
+    int sdksWithMismatch = 0;
+    for (SdkStore.Sdk sdk : sdks) {
+      if (sdk.hasMethod(sdkClassName, methodElement)) {
+        sdksWithMethod++;
+        if (sdk.signatureMismatch(sdkClassName, methodElement) != null) {
+          sdksWithMismatch++;
+        }
+      }
+    }
+    if (sdksWithMethod == 0) {
+      return;
+    }
+    if (sdksWithMismatch == 0) {
+      messager.printMessage(
+          checkKind,
+          "Unnecessary @SuppressWarnings(\""
+              + RETURN_TYPE_MISMATCH
+              + "\"): "
+              + methodElement.getSimpleName()
+              + " matches the SDK method on every SDK",
+          methodElement);
+    } else if (sdksWithMismatch == sdksWithMethod) {
+      messager.printMessage(
+          checkKind,
+          methodElement.getSimpleName()
+              + " differs from the SDK method on every SDK; fix its signature instead of"
+              + " suppressing "
+              + RETURN_TYPE_MISMATCH,
+          methodElement);
     }
   }
 

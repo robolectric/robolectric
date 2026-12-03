@@ -3,6 +3,7 @@ package org.robolectric.annotation.processing.validator;
 import static com.google.auto.common.MoreElements.isAnnotationPresent;
 import static org.robolectric.annotation.Implementation.DEFAULT_SDK;
 import static org.robolectric.annotation.processing.validator.ImplementsValidator.CONSTRUCTOR_METHOD_NAME;
+import static org.robolectric.annotation.processing.validator.ImplementsValidator.RETURN_TYPE_MISMATCH;
 import static org.robolectric.annotation.processing.validator.ImplementsValidator.STATIC_INITIALIZER_METHOD_NAME;
 
 import com.google.common.collect.ImmutableList;
@@ -318,38 +319,65 @@ public class SdkStore {
         return "No method " + methodElement + " in " + sdkClassName;
       }
       if (sdkMethod != null) {
-        MethodExtraInfo implMethod = new MethodExtraInfo(methodElement);
-        if (!sdkMethod.equals(implMethod)
-            && !suppressWarnings(
-                methodElement, "robolectric.ShadowReturnTypeMismatch", allowInDev)) {
-          String annotationName =
-              isAnnotationPresent(methodElement, Filter.class) ? "@Filter" : "@Implementation";
-          if (implMethod.isStatic != sdkMethod.isStatic) {
-            return annotationName
-                + " for "
-                + methodElement.getSimpleName()
-                + " is "
-                + (implMethod.isStatic ? "static" : "not static")
-                + " unlike the SDK method";
-          }
-          if (!implMethod.returnType.equals(sdkMethod.returnType)) {
-            if (isAnnotationPresent(methodElement, Filter.class)
-                && Objects.equals(implMethod.returnType, "void")) {
-              // @Filter methods are allowed to return void regardless of SDK return type.
-            } else {
-              return annotationName
-                  + " for "
-                  + methodElement.getSimpleName()
-                  + " has a return type of "
-                  + implMethod.returnType
-                  + ", not "
-                  + sdkMethod.returnType
-                  + " as in the SDK method";
-            }
-          }
+        String mismatch = signatureMismatch(methodElement, sdkMethod);
+        // A static method can't stand in for an instance method or vice versa on any SDK, since
+        // binding the shadow method fails, so that mismatch can't be suppressed.
+        if (mismatch != null
+            && (new MethodExtraInfo(methodElement).isStatic != sdkMethod.isStatic
+                || !suppressWarnings(methodElement, RETURN_TYPE_MISMATCH, allowInDev))) {
+          return mismatch;
         }
       }
 
+      return null;
+    }
+
+    /**
+     * Returns how an {@code @Implementation} method's signature differs from the framework method's
+     * for this SDK, regardless of any suppression, or null if the signatures match or this SDK has
+     * no such method.
+     */
+    String signatureMismatch(String sdkClassName, ExecutableElement methodElement) {
+      ClassInfo classInfo = getClassInfo(sdkClassName);
+      MethodExtraInfo sdkMethod = classInfo == null ? null : classInfo.findMethod(methodElement);
+      return sdkMethod == null ? null : signatureMismatch(methodElement, sdkMethod);
+    }
+
+    /** Returns whether this SDK's framework class has the method {@code methodElement} shadows. */
+    boolean hasMethod(String sdkClassName, ExecutableElement methodElement) {
+      ClassInfo classInfo = getClassInfo(sdkClassName);
+      return classInfo != null && classInfo.findMethod(methodElement) != null;
+    }
+
+    private static String signatureMismatch(
+        ExecutableElement methodElement, MethodExtraInfo sdkMethod) {
+      MethodExtraInfo implMethod = new MethodExtraInfo(methodElement);
+      if (sdkMethod.equals(implMethod)) {
+        return null;
+      }
+      String annotationName =
+          isAnnotationPresent(methodElement, Filter.class) ? "@Filter" : "@Implementation";
+      if (implMethod.isStatic != sdkMethod.isStatic) {
+        return annotationName
+            + " for "
+            + methodElement.getSimpleName()
+            + " is "
+            + (implMethod.isStatic ? "static" : "not static")
+            + " unlike the SDK method";
+      }
+      if (!implMethod.returnType.equals(sdkMethod.returnType)
+          // @Filter methods are allowed to return void regardless of SDK return type.
+          && !(isAnnotationPresent(methodElement, Filter.class)
+              && Objects.equals(implMethod.returnType, "void"))) {
+        return annotationName
+            + " for "
+            + methodElement.getSimpleName()
+            + " has a return type of "
+            + implMethod.returnType
+            + ", not "
+            + sdkMethod.returnType
+            + " as in the SDK method";
+      }
       return null;
     }
 
