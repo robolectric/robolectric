@@ -1,6 +1,6 @@
 package org.robolectric.shadows;
 
-import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.robolectric.Shadows.shadowOf;
@@ -32,7 +32,7 @@ import org.robolectric.shadow.api.Shadow;
 
 @RunWith(AndroidJUnit4.class)
 @LooperMode(LooperMode.Mode.RUNNING)
-@Config(minSdk = CINNAMON_BUN)
+@Config(minSdk = UPSIDE_DOWN_CAKE)
 public class ShadowRunningLooperTest {
 
   private static final long POST_DELAYED_TIME = 10;

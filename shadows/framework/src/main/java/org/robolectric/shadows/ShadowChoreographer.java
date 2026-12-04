@@ -3,12 +3,14 @@ package org.robolectric.shadows;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.base.Preconditions.checkState;
 import static dalvik.annotation.compat.VersionCodes.BAKLAVA;
 import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.shadows.ShadowLooper.looperMode;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
+import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
 import android.view.Choreographer.FrameCallback;
@@ -60,7 +62,10 @@ public abstract class ShadowChoreographer {
   public static class Picker extends LooperShadowPicker<ShadowChoreographer> {
 
     public Picker() {
-      super(ShadowLegacyChoreographer.class, ShadowPausedChoreographer.class);
+      super(
+          ShadowLegacyChoreographer.class,
+          ShadowPausedChoreographer.class,
+          ShadowRunningChoreographer.class);
     }
 
     @Override
@@ -239,6 +244,9 @@ public abstract class ShadowChoreographer {
     if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(frameDelay.toMillis());
     }
+    if (getApiLevel() >= UPSIDE_DOWN_CAKE && getApiLevel() <= BAKLAVA) {
+      ShadowRunningChoreographer.resetVsyncIds();
+    }
     ShadowBackdropFrameRenderer.reset();
   }
 
@@ -253,6 +261,9 @@ public abstract class ShadowChoreographer {
   protected interface ChoreographerReflector {
 
     @Accessor("mLastFrameTimeNanos")
+    long getLastFrameTimeNanos();
+
+    @Accessor("mLastFrameTimeNanos")
     void setLastFrameTimeNanos(long time);
 
     @Accessor("mCallbackQueues")
@@ -260,6 +271,9 @@ public abstract class ShadowChoreographer {
 
     @Accessor("mCallbackPool")
     void setCallbackPool(Object callbackPool);
+
+    @Accessor("mFrameScheduled")
+    boolean getFrameScheduled();
 
     @Accessor("mFrameScheduled")
     void setFrameScheduled(boolean frameScheduled);
@@ -285,6 +299,9 @@ public abstract class ShadowChoreographer {
 
     @Accessor("mLooper")
     Looper getLooper();
+
+    @Accessor("mHandler")
+    Handler getHandler();
 
     @Direct
     void __constructor__(Looper looper);

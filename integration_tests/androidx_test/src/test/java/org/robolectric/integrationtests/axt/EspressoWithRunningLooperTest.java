@@ -1,6 +1,6 @@
 package org.robolectric.integrationtests.axt;
 
-import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static androidx.test.espresso.Espresso.onIdle;
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
@@ -38,7 +38,7 @@ import org.robolectric.integration.axt.R;
  */
 @RunWith(AndroidJUnit4.class)
 @LooperMode(LooperMode.Mode.RUNNING)
-@Config(minSdk = CINNAMON_BUN)
+@Config(minSdk = UPSIDE_DOWN_CAKE)
 public final class EspressoWithRunningLooperTest {
 
   private static final Duration SHORT_DURATION = Duration.ofSeconds(5);

@@ -1,6 +1,6 @@
 package org.robolectric.shadows;
 
-import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -25,7 +25,7 @@ import org.robolectric.annotation.LooperMode;
 /** Integration test for Choreographer in RUNNING mode. */
 @RunWith(AndroidJUnit4.class)
 @LooperMode(LooperMode.Mode.RUNNING)
-@Config(minSdk = CINNAMON_BUN)
+@Config(minSdk = UPSIDE_DOWN_CAKE)
 public class ShadowRunningChoreographerTest {
 
   @Test
@@ -161,6 +161,27 @@ public class ShadowRunningChoreographerTest {
     // Frame 3 waits for the next 25ms VSYNC interval rather than bursting immediately after Frame
     // 2.
     assertThat(recoveredDeltaMillis).isAtLeast(20L);
+  }
+
+  @Test
+  public void longCallbackStall_exceedingAllFrameTimelines_doesNotCrash()
+      throws InterruptedException {
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(15));
+    CountDownLatch latch = new CountDownLatch(2);
+
+    new Handler(Looper.getMainLooper())
+        .post(() ->
+            Choreographer.getInstance()
+                .postFrameCallback(f1 -> {
+                  // Sleep longer than 7 * 15ms = 105ms so any subsequent callback queue in
+                  // the same doFrame exercises FrameData.update deadline resync on SDK 34+.
+                  Choreographer.getInstance()
+                      .postCallback(Choreographer.CALLBACK_TRAVERSAL, latch::countDown, null);
+                  SystemClock.sleep(150);
+                  latch.countDown();
+                }));
+
+    assertThat(latch.await(2, TimeUnit.SECONDS)).isTrue();
   }
 
   private static final class FrameRecorder implements Choreographer.FrameCallback {
