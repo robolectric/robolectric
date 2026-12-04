@@ -10,12 +10,18 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.nfc.INfcAdapter;
 import android.nfc.NdefMessage;
 import android.nfc.NfcAdapter;
 import android.nfc.NfcAntennaInfo;
 import android.nfc.Tag;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.DeadObjectException;
+import android.os.IInterface;
+import android.os.Parcel;
+import android.os.RemoteException;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.Map;
 import org.robolectric.RuntimeEnvironment;
@@ -38,6 +44,10 @@ public class ShadowNfcAdapter {
 
   @GuardedBy("ShadowNfcAdapter.class")
   private static boolean hardwareExists = true;
+
+  /** Whether {@link NfcAdapter} may still be without the NFC service that died. */
+  @GuardedBy("ShadowNfcAdapter.class")
+  private static boolean nfcServiceLost = false;
 
   @GuardedBy("this")
   private boolean enabled;
@@ -290,6 +300,13 @@ public class ShadowNfcAdapter {
 
   @Implementation
   protected boolean isEnabled() {
+    if (hasLostNfcService()) {
+      // NfcAdapter deals with the loss by itself, so it fails or recovers like on a device.
+      boolean enabledWithoutService = reflector(NfcAdapterReflector.class, nfcAdapter).isEnabled();
+      if (hasLostNfcService()) {
+        return enabledWithoutService;
+      }
+    }
     synchronized (this) {
       return enabled;
     }
@@ -349,6 +366,33 @@ public class ShadowNfcAdapter {
     ShadowNfcAdapter.hardwareExists = hardwareExists;
   }
 
+  /** Simulates the NFC service having died, or having come back. */
+  public static synchronized void setNfcServiceDead(boolean nfcServiceDead) {
+    ShadowServiceManager.setServiceAvailability(Context.NFC_SERVICE, !nfcServiceDead);
+    if (!nfcServiceDead) {
+      return;
+    }
+    nfcServiceLost = true;
+    NfcAdapterReflector nfcAdapterReflector = reflector(NfcAdapterReflector.class);
+    if (nfcAdapterReflector.getService() != null) {
+      // NfcAdapter keeps its service interface, whose calls now fail.
+      nfcAdapterReflector.setService(INfcAdapter.Stub.asInterface(new DeadNfcBinder()));
+    }
+  }
+
+  /** Returns whether {@link NfcAdapter} is still without the NFC service that died. */
+  private static synchronized boolean hasLostNfcService() {
+    if (nfcServiceLost) {
+      INfcAdapter service = reflector(NfcAdapterReflector.class).getService();
+      nfcServiceLost = service == null || isDead(service);
+    }
+    return nfcServiceLost;
+  }
+
+  private static boolean isDead(INfcAdapter service) {
+    return service.asBinder() instanceof DeadNfcBinder;
+  }
+
   public synchronized void setEnabled(boolean enabled) {
     this.enabled = enabled;
   }
@@ -402,7 +446,10 @@ public class ShadowNfcAdapter {
   @Resetter
   public static synchronized void reset() {
     hardwareExists = true;
+    nfcServiceLost = false;
     NfcAdapterReflector nfcAdapterReflector = reflector(NfcAdapterReflector.class);
+    // NfcAdapter starts every test without a service interface, as in a new process.
+    nfcAdapterReflector.setService(null);
     nfcAdapterReflector.setIsInitialized(false);
     Map<Context, NfcAdapter> adapters = nfcAdapterReflector.getNfcAdapters();
     if (adapters != null) {
@@ -413,6 +460,21 @@ public class ShadowNfcAdapter {
       if (RuntimeEnvironment.getApiLevel() <= TIRAMISU) {
         nfcAdapterReflector.setHasBeamFeature(false);
       }
+    }
+  }
+
+  /** The binder of the NFC service after the process of the service died. */
+  private static final class DeadNfcBinder extends Binder {
+    @Override
+    public IInterface queryLocalInterface(String descriptor) {
+      // The service ran in another process.
+      return null;
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+        throws RemoteException {
+      throw new DeadObjectException();
     }
   }
 
@@ -441,6 +503,17 @@ public class ShadowNfcAdapter {
     @Direct
     @Static
     NfcAdapter getDefaultAdapter(Context context);
+
+    @Static
+    @Accessor("sService")
+    INfcAdapter getService();
+
+    @Static
+    @Accessor("sService")
+    void setService(INfcAdapter service);
+
+    @Direct
+    boolean isEnabled();
   }
 
   @ForType(Tag.class)
