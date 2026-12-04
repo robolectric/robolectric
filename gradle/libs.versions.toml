@@ -49,7 +49,7 @@ molecule = "2.2.0"
 spotless-gradle = "8.12.0"
 
 # https://detekt.dev/changelog
-detekt-gradle = "2.0.0-alpha.6"
+detekt-gradle = "2.0.0-alpha.7"
 
 # https://asm.ow2.io/versions.html
 asm = "9.11.1"
