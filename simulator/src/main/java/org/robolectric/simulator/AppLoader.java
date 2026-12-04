@@ -28,6 +28,8 @@ import org.robolectric.util.inject.Injector;
 /** Loads an apk into the simulator */
 public class AppLoader implements Runnable {
 
+  static final String LOOPER_MODE_PROPERTY = "robolectric.looperMode";
+
   private final AndroidSandbox sandbox;
 
   private final Path apkPath;
@@ -63,12 +65,14 @@ public class AppLoader implements Runnable {
     // so a crash on another thread ends the simulator, like a crash on the main thread does.
     Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> System.exit(1));
 
+    LooperMode.Mode looperMode = getLooperMode();
+
     AndroidManifest manifest = new AndroidManifest(null, null, null, null, "", this.apkPath);
 
     FixedConfiguration configuration =
         FixedConfiguration.newBuilder()
             .put(ConscryptMode.Mode.class, ConscryptMode.Mode.ON)
-            .put(LooperMode.Mode.class, LooperMode.Mode.PAUSED)
+            .put(LooperMode.Mode.class, looperMode)
             .put(LazyApplication.LazyLoad.class, LazyApplication.LazyLoad.OFF)
             .put(GraphicsMode.Mode.class, GraphicsMode.Mode.NATIVE)
             .put(SQLiteMode.Mode.class, SQLiteMode.Mode.NATIVE)
@@ -109,6 +113,19 @@ public class AppLoader implements Runnable {
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
+  }
+
+  static LooperMode.Mode getLooperMode() {
+    String looperModeProperty = System.getProperty(LOOPER_MODE_PROPERTY);
+    if (looperModeProperty == null) {
+      return LooperMode.Mode.PAUSED;
+    }
+    LooperMode.Mode looperMode = LooperMode.Mode.valueOf(looperModeProperty);
+    Preconditions.checkArgument(
+        looperMode == LooperMode.Mode.PAUSED || looperMode == LooperMode.Mode.RUNNING,
+        "Unsupported robolectric.looperMode: %s. Only PAUSED and RUNNING are supported.",
+        looperMode);
+    return looperMode;
   }
 
   /**
