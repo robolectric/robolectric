@@ -8,6 +8,7 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.content.Context;
+import android.media.AudioManager;
 import android.media.MediaRouter;
 import android.media.MediaRouter.RouteInfo;
 import androidx.test.core.app.ApplicationProvider;
@@ -34,6 +35,45 @@ public final class ShadowMediaRouterTest {
         (MediaRouter)
             ApplicationProvider.getApplicationContext()
                 .getSystemService(Context.MEDIA_ROUTER_SERVICE);
+  }
+
+  @Test
+  public void localRoute_volume_isTheMusicStreamVolume() {
+    AudioManager audioManager = audioManager();
+    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 7, /* flags= */ 0);
+
+    RouteInfo route = mediaRouter.getDefaultRoute();
+
+    assertThat(route.getPlaybackType()).isEqualTo(RouteInfo.PLAYBACK_TYPE_LOCAL);
+    assertThat(route.getVolume()).isEqualTo(7);
+    assertThat(route.getVolumeMax())
+        .isEqualTo(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+  }
+
+  @Test
+  public void localRoute_requestSetVolume_setsTheMusicStreamVolume() {
+    RouteInfo route = mediaRouter.getDefaultRoute();
+
+    route.requestSetVolume(3);
+
+    assertThat(audioManager().getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(3);
+    assertThat(route.getVolume()).isEqualTo(3);
+  }
+
+  @Test
+  public void localRoute_requestUpdateVolume_movesWithinItsRange() {
+    RouteInfo route = mediaRouter.getDefaultRoute();
+    route.requestSetVolume(3);
+
+    route.requestUpdateVolume(2);
+    assertThat(route.getVolume()).isEqualTo(5);
+
+    route.requestUpdateVolume(1000);
+    assertThat(route.getVolume()).isEqualTo(route.getVolumeMax());
+  }
+
+  private static AudioManager audioManager() {
+    return ApplicationProvider.getApplicationContext().getSystemService(AudioManager.class);
   }
 
   @Test
