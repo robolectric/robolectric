@@ -30,6 +30,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.nativeruntime.DefaultNativeRuntimeLoader;
 import org.robolectric.nativeruntime.HardwareRendererNatives;
@@ -218,6 +219,12 @@ public class ShadowNativeHardwareRenderer {
 
   @Implementation
   protected int syncAndDrawFrame(FrameInfo frameInfo) {
+    if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
+      // In RUNNING mode, SystemClock.uptimeNanos() is already tied to System.nanoTime(), so no
+      // clock offset adjustment is needed.
+      return reflector(HardwareRendererReflector.class, realHardwareRenderer)
+          .syncAndDrawFrame(frameInfo);
+    }
 
     // 'offset' represents the difference between the host's real monotonic clock
     // (System.nanoTime())

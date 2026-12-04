@@ -1,6 +1,7 @@
 package org.robolectric.android.internal;
 
 import static android.os.Build.VERSION_CODES.BAKLAVA;
+import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -194,6 +195,10 @@ public class AndroidTestEnvironment implements TestEnvironment {
     Config config = configuration.get(Config.class);
 
     ConfigurationRegistry.instance = new ConfigurationRegistry(configuration.map());
+    if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING && apiLevel < CINNAMON_BUN) {
+      throw new UnsupportedOperationException(
+          "RUNNING mode is not supported on API < CINNAMON_BUN");
+    }
 
     for (TestEnvironmentLifecyclePlugin e : testEnvironmentLifecyclePlugins) {
       e.onSetupApplicationState();

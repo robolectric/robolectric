@@ -26,7 +26,7 @@ import org.robolectric.annotation.LooperMode.Mode;
 @Implements(value = SystemClock.class, shadowPicker = ShadowSystemClock.Picker.class)
 public abstract class ShadowSystemClock {
   protected static boolean networkTimeAvailable = true;
-  private static boolean gnssTimeAvailable = true;
+  protected static boolean gnssTimeAvailable = true;
 
   /**
    * Implements {@link System#currentTimeMillis} through ShadowWrangler.
@@ -35,6 +35,9 @@ public abstract class ShadowSystemClock {
    */
   @SuppressWarnings("unused")
   public static long currentTimeMillis() {
+    if (looperMode() == Mode.RUNNING) {
+      return System.currentTimeMillis();
+    }
     return ShadowLegacySystemClock.currentTimeMillis();
   }
 
@@ -83,8 +86,11 @@ public abstract class ShadowSystemClock {
   public static void advanceBy(Duration duration) {
     if (looperMode() == Mode.LEGACY) {
       SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + duration.toMillis());
-    } else {
+    } else if (looperMode() == Mode.PAUSED || looperMode() == Mode.INSTRUMENTATION_TEST) {
       ShadowPausedSystemClock.internalAdvanceBy(duration);
+    } else {
+      throw new UnsupportedOperationException(
+          "advanceBy is not supported in " + looperMode() + " mode.");
     }
   }
 
@@ -127,7 +133,10 @@ public abstract class ShadowSystemClock {
   public static class Picker extends LooperShadowPicker<ShadowSystemClock> {
 
     public Picker() {
-      super(ShadowLegacySystemClock.class, ShadowPausedSystemClock.class);
+      super(
+          ShadowLegacySystemClock.class,
+          ShadowPausedSystemClock.class,
+          ShadowRunningSystemClock.class);
     }
   }
 }

@@ -73,35 +73,39 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
   protected void __constructor__(boolean quitAllowed) {
     long ptr = nativeQueueRegistry.register(this);
     reflector(MessageQueueReflector.class, realQueue).setPtr(ptr);
-    clockListener =
-        advancedBy -> {
-          synchronized (poller) {
-            if (isPolling) {
-              pollTimeout -= advancedBy.toMillis();
-              // only wake up the Looper thread if needed to reduce contention if many
-              // Looper threads are active
-              if (pollTimeout <= 0) {
-                nativeWake(ptr);
+    if (ShadowLooper.looperMode() != LooperMode.Mode.RUNNING) {
+      clockListener =
+          advancedBy -> {
+            synchronized (poller) {
+              if (isPolling) {
+                pollTimeout -= advancedBy.toMillis();
+                // only wake up the Looper thread if needed to reduce contention if many
+                // Looper threads are active
+                if (pollTimeout <= 0) {
+                  nativeWake(ptr);
+                }
+              } else {
+                // There can be a race condition between the clock advances and a new delayed
+                // message getting posted.
+                // To protect against this, ensure the next call to nativePollOnce does not block.
+                // In the worst case this will just result in an extra no-op loopOnce for the Looper
+                // thread
+                pendingWake = true;
               }
-            } else {
-              // There can be a race condition between the clock advances and a new delayed
-              // message getting posted.
-              // To protect against this, ensure the next call to nativePollOnce does not block.
-              // In the worst case this will just result in an extra no-op loopOnce for the Looper
-              // thread
-              pendingWake = true;
             }
-          }
-          updateListener();
-        };
+            updateListener();
+          };
 
-    ShadowPausedSystemClock.addStaticListener(clockListener);
+      ShadowPausedSystemClock.addStaticListener(clockListener);
+    }
   }
 
   @Implementation
   protected static void nativeDestroy(long ptr) {
     ShadowPausedMessageQueue q = nativeQueueRegistry.unregister(ptr);
-    ShadowPausedSystemClock.removeListener(q.clockListener);
+    if (q.clockListener != null) {
+      ShadowPausedSystemClock.removeListener(q.clockListener);
+    }
   }
 
   @Implementation
@@ -113,6 +117,15 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
           // Calling with pending wake returns immediately
         } else if (timeoutMillis == 0) {
           // Calling epoll_wait() with 0 returns immediately
+        } else if (timeoutMillis > 0 && ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
+          long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+          long remainingNanos = deadlineNanos - System.nanoTime();
+          while (!pendingWake && remainingNanos > 0) {
+            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos);
+            int nanos = (int) (remainingNanos - TimeUnit.MILLISECONDS.toNanos(remainingMillis));
+            poller.wait(remainingMillis, nanos);
+            remainingNanos = deadlineNanos - System.nanoTime();
+          }
         } else {
           // store timeout so ClockListener can notify when clock
           // advances sufficiently
@@ -170,20 +183,38 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
     // need to add a listener before checking executable messages, to avoid race condition where
     // message gets
     // posted immediately after checking state
+    //
+    // NOTE: Intentionally do NOT wrap this wait in a `while (!hasExecutableMsg())` retry loop.
+    // Per ShadowPausedLooper.poll's documented contract, poll() is NOT guaranteed to leave the
+    // queue non-idle upon returning (for example, if woken when a non-executable delayed message
+    // or a message behind a sync barrier is enqueued); callers are expected to poll in their own
+    // condition loop when needed.
     CountDownLatch latch = new CountDownLatch(1);
     queueListenerRef.set(latch::countDown);
-    if (!hasExecutableMsg()) {
-      try {
-        if (timeout == 0) {
-          latch.await();
-        } else {
-          latch.await(timeout, TimeUnit.MILLISECONDS);
+    try {
+      if (!hasExecutableMsg()) {
+        try {
+          latch.await(getPollTimeoutMs(timeout), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+          // Fall through and unblock with no messages.
         }
-      } catch (InterruptedException e) {
-        // Fall through and unblock with no messages.
+      }
+    } finally {
+      queueListenerRef.set(null);
+    }
+  }
+
+  private long getPollTimeoutMs(long timeout) {
+    // A timeout of 0 means wait indefinitely.
+    long timeoutMs = timeout == 0 ? Long.MAX_VALUE : timeout;
+    if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
+      Long nextWhen = peekNextExecutableWhen();
+      if (nextWhen != null) {
+        long remainingTimeMs = nextWhen - SystemClock.uptimeMillis();
+        return Math.min(timeoutMs, remainingTimeMs);
       }
     }
-    queueListenerRef.set(null);
+    return timeoutMs;
   }
 
   private void updateListener() {
@@ -201,11 +232,14 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
    * thread is blocked (such as from poll())
    */
   private boolean hasExecutableMsg() {
+    Long when = peekNextExecutableWhen();
+    return when != null && when <= SystemClock.uptimeMillis();
+  }
+
+  private Long peekNextExecutableWhen() {
     if (getApiLevel() > BAKLAVA) {
-      Long when = reflector(MessageQueueReflector.class, realQueue).peekWhenForTest();
-      return when != null && when <= SystemClock.uptimeMillis();
+      return reflector(MessageQueueReflector.class, realQueue).peekWhenForTest();
     } else {
-      final long now = SystemClock.uptimeMillis();
       synchronized (realQueue) {
         Message msg = getMessages();
         if (msg != null && msg.getTarget() == null) {
@@ -214,7 +248,7 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
             msg = reflector(MessageReflector.class, msg).getNext();
           } while (msg != null && !msg.isAsynchronous());
         }
-        return msg != null && shadowMsg(msg).getWhen() <= now;
+        return msg != null ? shadowMsg(msg).getWhen() : null;
       }
     }
   }
@@ -232,7 +266,9 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
 
   @Filter(order = Order.AFTER)
   protected void quit(boolean allowed) {
-    ShadowPausedSystemClock.removeListener(clockListener);
+    if (clockListener != null) {
+      ShadowPausedSystemClock.removeListener(clockListener);
+    }
   }
 
   @Filter(order = Order.AFTER)
@@ -330,11 +366,13 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
 
   /**
    * Retrieves a copy of the current list of idle handlers. Idle handlers are read with
-   * synchronization on the real queue.
+   * synchronization on the queue's idle-handler lock.
    */
   ArrayList<IdleHandler> getIdleHandlersCopy() {
-    synchronized (realQueue) {
-      return new ArrayList<>(reflector(MessageQueueReflector.class, realQueue).getIdleHandlers());
+    MessageQueueReflector queueReflector = reflector(MessageQueueReflector.class, realQueue);
+    Object lock = getApiLevel() > BAKLAVA ? queueReflector.getIdleHandlersLock() : realQueue;
+    synchronized (lock) {
+      return new ArrayList<>(queueReflector.getIdleHandlers());
     }
   }
 
@@ -393,6 +431,9 @@ public class ShadowPausedMessageQueue extends ShadowMessageQueue {
     boolean isIdle();
 
     // only available on > Baklava
+    @Accessor("mIdleHandlersLock")
+    Object getIdleHandlersLock();
+
     @Direct
     void resetForTest();
 

@@ -84,7 +84,8 @@ public abstract class ShadowChoreographer {
    * ~11.1ms), and 30ms (approximating 30fps ~33.3ms). Choosing too small of a frame delay may
    * increase runtime as animation frames will have more steps.
    *
-   * <p>Only works in {@link LooperMode.Mode#PAUSED} looper mode.
+   * <p>Only works in {@link LooperMode.Mode#PAUSED}, {@link LooperMode.Mode#INSTRUMENTATION_TEST},
+   * and {@link LooperMode.Mode#RUNNING} looper modes.
    */
   public static void setFrameDelay(Duration delay) {
     checkState(!ShadowLooper.looperMode().equals(Mode.LEGACY), "Looper cannot be %s", Mode.LEGACY);
@@ -105,7 +106,9 @@ public abstract class ShadowChoreographer {
    * auto advanced, when unpaused the clock is advanced by the frame delay every time a frame
    * callback is added. The default is not paused.
    *
-   * <p>Only works in {@link LooperMode.Mode#PAUSED} looper mode.
+   * <p>Only works in {@link LooperMode.Mode#PAUSED} and {@link
+   * LooperMode.Mode#INSTRUMENTATION_TEST} looper modes. Has no effect in {@link
+   * LooperMode.Mode#RUNNING} looper mode, where the clock advances automatically in real time.
    */
   public static void setPaused(boolean paused) {
     checkState(!ShadowLooper.looperMode().equals(Mode.LEGACY), "Looper cannot be %s", Mode.LEGACY);
