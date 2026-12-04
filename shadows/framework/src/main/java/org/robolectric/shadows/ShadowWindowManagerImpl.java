@@ -23,6 +23,7 @@ import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Multimap;
 import java.util.List;
+import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -56,10 +57,9 @@ public class ShadowWindowManagerImpl extends ShadowWindowManager {
     reflector(ReflectorWindowManagerImpl.class, realObject).removeView(view);
   }
 
-  @Implementation
+  @Filter
   protected void removeViewImmediate(View view) {
     views.remove(realObject.getDefaultDisplay().getDisplayId(), view);
-    reflector(ReflectorWindowManagerImpl.class, realObject).removeViewImmediate(view);
   }
 
   public List<View> getViews() {
@@ -108,9 +108,6 @@ public class ShadowWindowManagerImpl extends ShadowWindowManager {
 
     @Direct
     void removeView(View view);
-
-    @Direct
-    void removeViewImmediate(View view);
 
     @Direct
     Display getDefaultDisplay();

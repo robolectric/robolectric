@@ -519,11 +519,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     hasReportedFullyDrawn = true;
   }
 
-  @Implementation(minSdk = R)
+  @Filter(minSdk = R)
   protected void setLocusContext(LocusId locusId, @Nullable Bundle extras) {
     this.lastLocusContextId = locusId;
     this.lastLocusContextExtras = extras;
-    reflector(DirectActivityReflector.class, realActivity).setLocusContext(locusId, extras);
   }
 
   /**
@@ -653,10 +652,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     return overriddenActivityTransitions.get(overrideType, null);
   }
 
-  @Implementation
-  protected boolean onCreateOptionsMenu(Menu menu) {
+  @Filter
+  protected void onCreateOptionsMenu(Menu menu) {
     optionsMenu = menu;
-    return reflector(DirectActivityReflector.class, realActivity).onCreateOptionsMenu(menu);
   }
 
   /**
@@ -827,7 +825,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     pendingTransitionExitAnimResId = exitAnim;
   }
 
-  @Implementation(minSdk = UPSIDE_DOWN_CAKE)
+  @Filter(minSdk = UPSIDE_DOWN_CAKE)
   protected void overrideActivityTransition(
       int overrideType,
       @AnimRes int enterAnim,
@@ -835,17 +833,11 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       @ColorInt int backgroundColor) {
     overriddenActivityTransitions.put(
         overrideType, new OverriddenActivityTransition(enterAnim, exitAnim, backgroundColor));
-
-    reflector(DirectActivityReflector.class, realActivity)
-        .overrideActivityTransition(overrideType, enterAnim, exitAnim, backgroundColor);
   }
 
-  @Implementation(minSdk = UPSIDE_DOWN_CAKE)
+  @Filter(minSdk = UPSIDE_DOWN_CAKE)
   protected void clearOverrideActivityTransition(int overrideType) {
     overriddenActivityTransitions.remove(overrideType);
-
-    reflector(DirectActivityReflector.class, realActivity)
-        .clearOverrideActivityTransition(overrideType);
   }
 
   public Dialog getDialogById(int dialogId) {
@@ -853,9 +845,8 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   }
 
   // TODO(hoisie): consider moving this to ActivityController#makeActivityEligibleForGc
-  @Implementation
+  @Filter(order = Order.AFTER)
   protected void onDestroy() {
-    reflector(DirectActivityReflector.class, realActivity).onDestroy();
     ShadowActivityThread activityThread = Shadow.extract(RuntimeEnvironment.getActivityThread());
     IBinder token = reflector(ActivityReflector.class, realActivity).getToken();
     activityThread.removeActivity(token);
@@ -896,18 +887,14 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     return streamType;
   }
 
-  @Implementation(maxSdk = UPSIDE_DOWN_CAKE)
+  @Filter(maxSdk = UPSIDE_DOWN_CAKE)
   protected void requestPermissions(String[] permissions, int requestCode) {
     lastRequestedPermission = new PermissionsRequest(permissions, requestCode);
-    reflector(DirectActivityReflector.class, realActivity)
-        .requestPermissions(permissions, requestCode);
   }
 
-  @Implementation(minSdk = VANILLA_ICE_CREAM)
+  @Filter(minSdk = VANILLA_ICE_CREAM)
   protected void requestPermissions(String[] permissions, int requestCode, int deviceId) {
     lastRequestedPermission = new PermissionsRequest(permissions, requestCode, deviceId);
-    reflector(DirectActivityReflector.class, realActivity)
-        .requestPermissions(permissions, requestCode, deviceId);
   }
 
   /**
@@ -1159,25 +1146,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
 
     void runOnUiThread(Runnable action);
 
-    void onDestroy();
-
     boolean isFinishing();
-
-    void overrideActivityTransition(
-        int overrideType, int enterAnim, int exitAnim, int backgroundColor);
-
-    void clearOverrideActivityTransition(int overrideType);
 
     Window getWindow();
 
     Object getLastNonConfigurationInstance();
-
-    boolean onCreateOptionsMenu(Menu menu);
-
-    void requestPermissions(String[] permissions, int requestCode);
-
-    void requestPermissions(String[] permissions, int requestCode, int deviceId);
-
-    void setLocusContext(LocusId locusId, @Nullable Bundle bundle);
   }
 }

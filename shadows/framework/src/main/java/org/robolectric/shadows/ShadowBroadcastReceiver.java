@@ -1,17 +1,14 @@
 package org.robolectric.shadows;
 
-import static org.robolectric.util.reflector.Reflector.reflector;
-
 import android.content.BroadcastReceiver;
 import android.content.BroadcastReceiver.PendingResult;
 import android.content.Context;
 import android.content.Intent;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
-import org.robolectric.util.reflector.Direct;
-import org.robolectric.util.reflector.ForType;
 
 @Implements(BroadcastReceiver.class)
 public class ShadowBroadcastReceiver {
@@ -46,12 +43,11 @@ public class ShadowBroadcastReceiver {
     }
   }
 
-  @Implementation
-  protected PendingResult goAsync() {
+  @Filter
+  protected void goAsync() {
     // Save the PendingResult before goAsync() clears it.
     originalPendingResult = receiver.getPendingResult();
     wentAsync = true;
-    return reflector(BroadcastReceiverReflector.class, receiver).goAsync();
   }
 
   public boolean wentAsync() {
@@ -68,12 +64,5 @@ public class ShadowBroadcastReceiver {
     } else {
       return receiver.getPendingResult();
     }
-  }
-
-  @ForType(BroadcastReceiver.class)
-  interface BroadcastReceiverReflector {
-
-    @Direct
-    PendingResult goAsync();
   }
 }

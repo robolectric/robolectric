@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.Window;
 import com.android.internal.policy.PhoneWindow;
+import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -36,11 +37,9 @@ public class ShadowPhoneWindow extends ShadowWindow {
     return Gravity.CENTER | Gravity.BOTTOM;
   }
 
-  @Implementation(minSdk = R)
+  @Filter(minSdk = R)
   protected void setDecorFitsSystemWindows(boolean decorFitsSystemWindows) {
     this.decorFitsSystemWindows = decorFitsSystemWindows;
-    reflector(DirectPhoneWindowReflector.class, realWindow)
-        .setDecorFitsSystemWindows(decorFitsSystemWindows);
   }
 
   /**
@@ -58,7 +57,5 @@ public class ShadowPhoneWindow extends ShadowWindow {
     void setTitle(CharSequence title);
 
     void setBackgroundDrawable(Drawable drawable);
-
-    void setDecorFitsSystemWindows(boolean decorFitsSystemWindows);
   }
 }

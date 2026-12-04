@@ -41,6 +41,7 @@ import java.util.UUID;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.ClassName;
+import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -306,17 +307,14 @@ public class ShadowBluetoothDevice {
     return createdBond;
   }
 
-  @Implementation(minSdk = Q)
-  protected BluetoothSocket createInsecureL2capChannel(int psm) throws IOException {
+  @Filter(minSdk = Q)
+  protected void createInsecureL2capChannel(int psm) {
     checkForBluetoothConnectPermission();
-    return reflector(BluetoothDeviceReflector.class, realBluetoothDevice)
-        .createInsecureL2capChannel(psm);
   }
 
-  @Implementation(minSdk = Q)
-  protected BluetoothSocket createL2capChannel(int psm) throws IOException {
+  @Filter(minSdk = Q)
+  protected void createL2capChannel(int psm) {
     checkForBluetoothConnectPermission();
-    return reflector(BluetoothDeviceReflector.class, realBluetoothDevice).createL2capChannel(psm);
   }
 
   @Implementation
@@ -629,12 +627,6 @@ public class ShadowBluetoothDevice {
     @Static
     @Direct
     IBluetooth getService();
-
-    @Direct
-    BluetoothSocket createInsecureL2capChannel(int psm);
-
-    @Direct
-    BluetoothSocket createL2capChannel(int psm);
   }
 
   static ShadowInstrumentation getShadowInstrumentation() {

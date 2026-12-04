@@ -1,7 +1,5 @@
 package org.robolectric.shadows;
 
-import static org.robolectric.util.reflector.Reflector.reflector;
-
 import android.content.Context;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
@@ -16,8 +14,6 @@ import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
-import org.robolectric.util.reflector.Direct;
-import org.robolectric.util.reflector.ForType;
 
 @SuppressWarnings({"UnusedDeclaration"})
 @Implements(TextView.class)
@@ -42,18 +38,16 @@ public class ShadowTextView extends ShadowView {
     textAppearanceId = resid;
   }
 
-  @Implementation
-  protected boolean onKeyDown(int keyCode, KeyEvent event) {
+  @Filter
+  protected void onKeyDown(int keyCode, KeyEvent event) {
     previousKeyCodes.add(keyCode);
     previousKeyEvents.add(event);
-    return reflector(TextViewReflector.class, realTextView).onKeyDown(keyCode, event);
   }
 
-  @Implementation
-  protected boolean onKeyUp(int keyCode, KeyEvent event) {
+  @Filter
+  protected void onKeyUp(int keyCode, KeyEvent event) {
     previousKeyCodes.add(keyCode);
     previousKeyEvents.add(event);
-    return reflector(TextViewReflector.class, realTextView).onKeyUp(keyCode, event);
   }
 
   public int getPreviousKeyCode(int index) {
@@ -142,15 +136,5 @@ public class ShadowTextView extends ShadowView {
 
   public int getCompoundDrawablesWithIntrinsicBoundsBottom() {
     return compoundDrawablesWithIntrinsicBoundsBottom;
-  }
-
-  @ForType(TextView.class)
-  interface TextViewReflector {
-
-    @Direct
-    boolean onKeyDown(int keyCode, KeyEvent event);
-
-    @Direct
-    boolean onKeyUp(int keyCode, KeyEvent event);
   }
 }

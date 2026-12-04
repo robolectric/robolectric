@@ -13,6 +13,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import java.util.ArrayList;
 import java.util.List;
+import org.robolectric.annotation.Filter;
+import org.robolectric.annotation.Filter.Order;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -66,9 +68,8 @@ public class ShadowDialog {
     reflector(DialogReflector.class, realDialog).show();
   }
 
-  @Implementation
+  @Filter(order = Order.AFTER)
   protected void dismiss() {
-    reflector(DialogReflector.class, realDialog).dismiss();
     hasBeenDismissed = true;
   }
 
@@ -76,10 +77,9 @@ public class ShadowDialog {
     realDialog.findViewById(viewId).performClick();
   }
 
-  @Implementation
+  @Filter
   protected void setCanceledOnTouchOutside(boolean flag) {
     isCancelableOnTouchOutside = flag;
-    reflector(DialogReflector.class, realDialog).setCanceledOnTouchOutside(flag);
   }
 
   public boolean isCancelable() {
@@ -94,10 +94,9 @@ public class ShadowDialog {
     return onCancelListener;
   }
 
-  @Implementation
+  @Filter
   protected void setOnCancelListener(DialogInterface.OnCancelListener listener) {
     this.onCancelListener = listener;
-    reflector(DialogReflector.class, realDialog).setOnCancelListener(listener);
   }
 
   public boolean hasBeenDismissed() {
@@ -157,14 +156,5 @@ public class ShadowDialog {
 
     @Direct
     void show();
-
-    @Direct
-    void dismiss();
-
-    @Direct
-    void setCanceledOnTouchOutside(boolean flag);
-
-    @Direct
-    void setOnCancelListener(DialogInterface.OnCancelListener listener);
   }
 }

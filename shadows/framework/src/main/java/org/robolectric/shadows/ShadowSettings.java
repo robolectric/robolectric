@@ -29,10 +29,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Filter;
+import org.robolectric.annotation.Filter.Order;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Resetter;
-import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 
@@ -71,13 +72,11 @@ public class ShadowSettings {
       return String.valueOf(optionalValue.get());
     }
 
-    @Implementation
-    protected static boolean putFloat(ContentResolver cr, String name, float value) {
-      boolean result = reflector(SettingsSystemReflector.class).putFloat(cr, name, value);
+    @Filter(order = Order.AFTER)
+    protected static void putFloat(ContentResolver cr, String name, float value) {
       if (Settings.System.WINDOW_ANIMATION_SCALE.equals(name)) {
         ShadowValueAnimator.setDurationScale(value);
       }
-      return result;
     }
 
     private static boolean put(ContentResolver cr, String name, Object value, int userHandle) {
@@ -285,13 +284,11 @@ public class ShadowSettings {
       return String.valueOf(optionalValue.get());
     }
 
-    @Implementation
-    protected static boolean putFloat(ContentResolver cr, String name, float value) {
-      boolean result = reflector(SettingsGlobalReflector.class).putFloat(cr, name, value);
+    @Filter(order = Order.AFTER)
+    protected static void putFloat(ContentResolver cr, String name, float value) {
       if (Settings.Global.ANIMATOR_DURATION_SCALE.equals(name)) {
         ShadowValueAnimator.setDurationScale(value);
       }
-      return result;
     }
 
     private static boolean put(ContentResolver cr, String name, Object value) {
@@ -529,20 +526,6 @@ public class ShadowSettings {
   @Resetter
   public static void reset() {
     canDrawOverlays = false;
-  }
-
-  @ForType(Settings.System.class)
-  interface SettingsSystemReflector {
-    @Static
-    @Direct
-    boolean putFloat(ContentResolver cr, String name, float value);
-  }
-
-  @ForType(Settings.Global.class)
-  interface SettingsGlobalReflector {
-    @Static
-    @Direct
-    boolean putFloat(ContentResolver cr, String name, float value);
   }
 
   @ForType(Settings.Config.class)
