@@ -18,6 +18,7 @@ import android.content.Intent;
 import android.os.Build.VERSION;
 import android.os.Bundle;
 import android.os.UserHandle;
+import android.util.Pair;
 import android.view.View;
 import android.widget.RemoteViews;
 import com.android.internal.appwidget.IAppWidgetService;
@@ -25,9 +26,12 @@ import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Multimap;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.robolectric.annotation.HiddenApi;
@@ -52,12 +56,15 @@ public class ShadowAppWidgetManager {
   private static boolean allowedToBindWidgets;
   private static boolean requestPinAppWidgetSupported = false;
   private static boolean validWidgetProviderComponentName = true;
-  private final Map<Integer, RemoteViews> widgetPreviews = new HashMap<>();
-  private final ArrayList<AppWidgetProviderInfo> installedProviders = new ArrayList<>();
-  private final Multimap<UserHandle, AppWidgetProviderInfo> installedProvidersForProfile =
+  private static final Map<Pair<ComponentName, Integer>, RemoteViews> widgetPreviews =
+      new HashMap<>();
+  private static final ArrayList<AppWidgetProviderInfo> installedProviders = new ArrayList<>();
+  private static final Multimap<UserHandle, AppWidgetProviderInfo> installedProvidersForProfile =
       HashMultimap.create();
+  private static final Map<Integer, WidgetInfo> widgetInfos = new HashMap<>();
+  private static final Set<ShadowAppWidgetHost> hosts =
+      Collections.newSetFromMap(new WeakHashMap<>());
   private Context context;
-  private final Map<Integer, WidgetInfo> widgetInfos = new HashMap<>();
 
   @Resetter
   public static void reset() {
@@ -67,6 +74,32 @@ public class ShadowAppWidgetManager {
     requestPinAppWidgetSupported = false;
     validWidgetProviderComponentName = true;
     isWidgetsEnabled = false;
+    widgetPreviews.clear();
+    installedProviders.clear();
+    installedProvidersForProfile.clear();
+    widgetInfos.clear();
+    hosts.clear();
+  }
+
+  static int allocateNextWidgetId() {
+    return nextWidgetId++;
+  }
+
+  static void registerHost(ShadowAppWidgetHost host) {
+    hosts.add(host);
+  }
+
+  @Nullable
+  static RemoteViews getLastRemoteViewsForHost(int appWidgetId) {
+    WidgetInfo widgetInfo = widgetInfos.get(appWidgetId);
+    return widgetInfo == null ? null : widgetInfo.lastRemoteViews;
+  }
+
+  static void deleteAppWidgetId(int appWidgetId) {
+    widgetInfos.remove(appWidgetId);
+    if (widgetInfos.isEmpty()) {
+      isWidgetsEnabled = false;
+    }
   }
 
   @Implementation
@@ -76,13 +109,26 @@ public class ShadowAppWidgetManager {
 
   @Implementation
   protected void updateAppWidget(int[] appWidgetIds, RemoteViews views) {
+    if (appWidgetIds == null) {
+      return;
+    }
     for (int appWidgetId : appWidgetIds) {
       updateAppWidget(appWidgetId, views);
     }
   }
 
+  @Implementation
+  protected void updateAppWidget(ComponentName provider, RemoteViews views) {
+    if (provider == null) {
+      return;
+    }
+    updateAppWidget(getAppWidgetIds(provider), views);
+  }
+
   /**
-   * Simulates updating an {@code AppWidget} with a new set of views
+   * Simulates updating an {@code AppWidget} with a new set of views. If a listening {@link
+   * android.appwidget.AppWidgetHost} owns a view for {@code appWidgetId}, updates that host view;
+   * otherwise applies or reapplies {@code views} into the widget's cached view.
    *
    * @param appWidgetId id of widget
    * @param views views to update
@@ -90,27 +136,108 @@ public class ShadowAppWidgetManager {
   @Implementation
   protected void updateAppWidget(int appWidgetId, RemoteViews views) {
     WidgetInfo widgetInfo = widgetInfos.get(appWidgetId);
+    if (widgetInfo == null) {
+      widgetInfo = new WidgetInfo((ComponentName) null);
+      widgetInfos.put(appWidgetId, widgetInfo);
+    }
+    widgetInfo.lastRemoteViews = views;
+
+    boolean ownedByHost = false;
+    AppWidgetHostView updatedHostView = null;
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      if (host.hasView(appWidgetId)) {
+        ownedByHost = true;
+      }
+      AppWidgetHostView hostView = host.onUpdateAppWidget(appWidgetId, views);
+      if (hostView != null && updatedHostView == null) {
+        updatedHostView = hostView;
+      }
+    }
+
+    if (updatedHostView != null) {
+      widgetInfo.view = updatedHostView.getChildCount() > 0 ? updatedHostView.getChildAt(0) : null;
+      widgetInfo.layoutId = views != null ? getRemoteViewsToApply(views).getLayoutId() : 0;
+      return;
+    }
+    if (ownedByHost) {
+      return;
+    }
+
+    if (views == null) {
+      widgetInfo.view = null;
+      widgetInfo.layoutId = 0;
+      return;
+    }
+
     if (canReapplyRemoteViews(widgetInfo, views)) {
       views.reapply(context, widgetInfo.view);
     } else {
       widgetInfo.view = views.apply(context, new AppWidgetHostView(context));
       widgetInfo.layoutId = getRemoteViewsToApply(views).getLayoutId();
     }
-    widgetInfo.lastRemoteViews = views;
+  }
+
+  @Implementation
+  protected void partiallyUpdateAppWidget(int[] appWidgetIds, RemoteViews views) {
+    if (appWidgetIds == null) {
+      return;
+    }
+    for (int appWidgetId : appWidgetIds) {
+      partiallyUpdateAppWidget(appWidgetId, views);
+    }
+  }
+
+  @Implementation
+  protected void partiallyUpdateAppWidget(int appWidgetId, RemoteViews views) {
+    WidgetInfo widgetInfo = widgetInfos.get(appWidgetId);
+    if (widgetInfo == null || views == null || widgetInfo.lastRemoteViews == null) {
+      return;
+    }
+    reflector(RemoteViewsReflector.class, widgetInfo.lastRemoteViews).mergeRemoteViews(views);
+    boolean updatedHost = false;
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      if (host.onPartiallyUpdateAppWidget(appWidgetId, views)) {
+        updatedHost = true;
+      }
+    }
+    if (!updatedHost && widgetInfo.view != null) {
+      views.reapply(context, widgetInfo.view);
+    }
+  }
+
+  @Implementation
+  protected void notifyAppWidgetViewDataChanged(int[] appWidgetIds, int viewId) {
+    if (appWidgetIds == null) {
+      return;
+    }
+    for (int appWidgetId : appWidgetIds) {
+      notifyAppWidgetViewDataChanged(appWidgetId, viewId);
+    }
+  }
+
+  @Implementation
+  protected void notifyAppWidgetViewDataChanged(int appWidgetId, int viewId) {
+    for (ShadowAppWidgetHost host : new ArrayList<>(hosts)) {
+      host.onViewDataChanged(appWidgetId, viewId);
+    }
   }
 
   private boolean canReapplyRemoteViews(WidgetInfo widgetInfo, RemoteViews views) {
-    if (alwaysRecreateViewsDuringUpdate) {
+    if (alwaysRecreateViewsDuringUpdate || widgetInfo.view == null) {
       return false;
     }
     if (VERSION.SDK_INT < 25 && !hasLandscapeAndPortraitLayouts(views)) {
-      return widgetInfo.layoutId == views.getLayoutId();
+      return widgetInfo.layoutId != 0 && widgetInfo.layoutId == views.getLayoutId();
     }
     RemoteViews remoteViewsToApply = getRemoteViewsToApply(views);
+    if (VERSION.SDK_INT >= S) {
+      return reflector(RemoteViewsReflector.class, remoteViewsToApply)
+          .canRecycleView(widgetInfo.view);
+    }
     if (VERSION.SDK_INT >= 25) {
-      return widgetInfo.layoutId == remoteViewsToApply.getLayoutId();
+      return widgetInfo.layoutId != 0 && widgetInfo.layoutId == remoteViewsToApply.getLayoutId();
     } else {
-      return widgetInfo.view != null && widgetInfo.view.getId() == remoteViewsToApply.getLayoutId();
+      return widgetInfo.view.getId() == remoteViewsToApply.getLayoutId();
     }
   }
 
@@ -304,28 +431,28 @@ public class ShadowAppWidgetManager {
     return false;
   }
 
-  /** Sets the widget preview for a given widget category in a local HashMap. */
+  /** Sets the widget preview for a given provider and widget category in a local HashMap. */
   @Implementation(minSdk = VANILLA_ICE_CREAM)
   protected boolean setWidgetPreview(
       ComponentName provider, int widgetCategories, RemoteViews preview) {
-    widgetPreviews.put(widgetCategories, preview);
+    widgetPreviews.put(Pair.create(provider, widgetCategories), preview);
     return true;
   }
 
   /**
-   * Gets the widget preview for a given widget category in a local HashMap. The UserHandle is
-   * ignored.
+   * Gets the widget preview for a given provider and widget category in a local HashMap. The
+   * UserHandle is ignored.
    */
   @Implementation(minSdk = VANILLA_ICE_CREAM)
   protected RemoteViews getWidgetPreview(
       ComponentName provider, UserHandle user, int widgetCategories) {
-    return widgetPreviews.get(widgetCategories);
+    return widgetPreviews.get(Pair.create(provider, widgetCategories));
   }
 
-  /** Removes the widget preview for a given widget category in a local HashMap. */
+  /** Removes the widget preview for a given provider and widget category in a local HashMap. */
   @Implementation(minSdk = VANILLA_ICE_CREAM)
   protected void removeWidgetPreview(ComponentName provider, int widgetCategories) {
-    widgetPreviews.remove(widgetCategories);
+    widgetPreviews.remove(Pair.create(provider, widgetCategories));
   }
 
   /**
@@ -407,7 +534,8 @@ public class ShadowAppWidgetManager {
    * @return the widget associated with {@code widgetId}
    */
   public View getViewFor(int widgetId) {
-    return widgetInfos.get(widgetId).view;
+    WidgetInfo widgetInfo = widgetInfos.get(widgetId);
+    return widgetInfo == null ? null : widgetInfo.view;
   }
 
   /**
@@ -476,5 +604,9 @@ public class ShadowAppWidgetManager {
     RemoteViews getRemoteViewsToApply(Context context);
 
     boolean hasLandscapeAndPortraitLayouts();
+
+    boolean canRecycleView(View view);
+
+    void mergeRemoteViews(RemoteViews newRv);
   }
 }
