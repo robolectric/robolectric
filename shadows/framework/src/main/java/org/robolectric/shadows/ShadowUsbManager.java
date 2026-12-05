@@ -9,6 +9,7 @@ import static org.robolectric.util.ReflectionHelpers.callConstructor;
 import static org.robolectric.util.ReflectionHelpers.getStaticField;
 
 import android.annotation.RequiresApi;
+import android.app.PendingIntent;
 import android.content.Intent;
 import android.hardware.usb.UsbAccessory;
 import android.hardware.usb.UsbDevice;
@@ -22,7 +23,9 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
@@ -67,6 +70,10 @@ public class ShadowUsbManager {
 
   private static UsbAccessory attachedUsbAccessory = null;
 
+  /** Permission requests waiting for the user's answer, keyed by device or accessory. */
+  private static final Map<Object, List<PendingIntent>> pendingPermissionRequests =
+      new LinkedHashMap<>();
+
   @Resetter
   public static void reset() {
     grantedDevicePermissions.clear();
@@ -75,6 +82,91 @@ public class ShadowUsbManager {
     usbPorts.clear();
     usbPortStatuses.clear();
     attachedUsbAccessory = null;
+    pendingPermissionRequests.clear();
+  }
+
+  /**
+   * As on a device: if the app already has permission for {@code device}, answers at once with
+   * {@link UsbManager#EXTRA_PERMISSION_GRANTED} true; otherwise the request waits, as for the user
+   * to answer the permission dialog, until the test calls {@link
+   * #answerPermissionRequest(UsbDevice, boolean)}.
+   */
+  @Implementation
+  protected void requestPermission(UsbDevice device, PendingIntent pi) {
+    if (hasPermission(device)) {
+      sendPermissionResult(pi, deviceResult(device), true);
+    } else {
+      addPendingPermissionRequest(device, pi);
+    }
+  }
+
+  /** As {@link #requestPermission(UsbDevice, PendingIntent)}, for an accessory. */
+  @Implementation
+  protected void requestPermission(UsbAccessory accessory, PendingIntent pi) {
+    if (hasPermission(accessory)) {
+      sendPermissionResult(pi, accessoryResult(accessory), true);
+    } else {
+      addPendingPermissionRequest(accessory, pi);
+    }
+  }
+
+  /** Whether a permission request for {@code device} is waiting for the user's answer. */
+  public boolean hasPendingPermissionRequest(UsbDevice device) {
+    return pendingPermissionRequests.containsKey(device);
+  }
+
+  /** Whether a permission request for {@code accessory} is waiting for the user's answer. */
+  public boolean hasPendingPermissionRequest(UsbAccessory accessory) {
+    return pendingPermissionRequests.containsKey(accessory);
+  }
+
+  /**
+   * Answers the pending permission requests for {@code device} as the user would in the permission
+   * dialog. If {@code granted}, the app is granted permission for the device first.
+   */
+  public void answerPermissionRequest(UsbDevice device, boolean granted) {
+    if (granted && !hasPermission(device)) {
+      grantPermission(device);
+    }
+    for (PendingIntent pi : removePendingPermissionRequests(device)) {
+      sendPermissionResult(pi, deviceResult(device), granted);
+    }
+  }
+
+  /** As {@link #answerPermissionRequest(UsbDevice, boolean)}, for an accessory. */
+  public void answerPermissionRequest(UsbAccessory accessory, boolean granted) {
+    if (granted && !hasPermission(accessory)) {
+      grantPermission(accessory);
+    }
+    for (PendingIntent pi : removePendingPermissionRequests(accessory)) {
+      sendPermissionResult(pi, accessoryResult(accessory), granted);
+    }
+  }
+
+  private static void addPendingPermissionRequest(Object target, PendingIntent pi) {
+    pendingPermissionRequests.computeIfAbsent(target, t -> new ArrayList<>()).add(pi);
+  }
+
+  private static List<PendingIntent> removePendingPermissionRequests(Object target) {
+    List<PendingIntent> requests = pendingPermissionRequests.remove(target);
+    return requests != null ? requests : new ArrayList<>();
+  }
+
+  private static Intent deviceResult(UsbDevice device) {
+    return new Intent().putExtra(UsbManager.EXTRA_DEVICE, device);
+  }
+
+  private static Intent accessoryResult(UsbAccessory accessory) {
+    return new Intent().putExtra(UsbManager.EXTRA_ACCESSORY, accessory);
+  }
+
+  private static void sendPermissionResult(PendingIntent pi, Intent result, boolean granted) {
+    result.putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, granted);
+    try {
+      pi.send(RuntimeEnvironment.getApplication(), 0, result);
+    } catch (PendingIntent.CanceledException e) {
+      // As on a device, a cancelled PendingIntent gets no answer.
+    }
   }
 
   /** Returns true if the caller has permission to access the device. */
