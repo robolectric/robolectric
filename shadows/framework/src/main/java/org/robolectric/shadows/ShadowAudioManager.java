@@ -36,7 +36,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.Executor;
 import javax.annotation.Nonnull;
 import org.robolectric.annotation.HiddenApi;
@@ -86,7 +89,7 @@ public class ShadowAudioManager {
       new HashSet<>();
   private final HashSet<AudioManager.AudioPlaybackCallback> audioPlaybackCallbacks =
       new HashSet<>();
-  private final HashSet<AudioDeviceCallback> audioDeviceCallbacks = new HashSet<>();
+  private static final Set<AudioDeviceCallback> audioDeviceCallbacks = new CopyOnWriteArraySet<>();
   private static int ringerMode = AudioManager.RINGER_MODE_NORMAL;
   private static int mode = AudioManager.MODE_NORMAL;
   private static boolean lockMode = false;
@@ -104,14 +107,18 @@ public class ShadowAudioManager {
       registeredCommunicationDeviceChangedListeners = new ConcurrentHashMap<>();
   private int audioSessionIdCounter = 1;
   private final Map<AudioAttributes, ImmutableList<Object>> devicesForAttributes = new HashMap<>();
-  private final List<AudioDeviceInfo> outputDevicesWithDirectProfiles = new ArrayList<>();
+  private static final CopyOnWriteArrayList<AudioDeviceInfo> outputDevicesWithDirectProfiles =
+      new CopyOnWriteArrayList<>();
   private ImmutableList<Object> defaultDevicesForAttributes = ImmutableList.of();
   private final Map<AudioAttributes, ImmutableList<AudioDeviceInfo>> audioDevicesForAttributes =
       new HashMap<>();
-  private List<AudioDeviceInfo> inputDevices = new ArrayList<>();
-  private List<AudioDeviceInfo> outputDevices = new ArrayList<>();
-  private List<AudioDeviceInfo> availableCommunicationDevices = new ArrayList<>();
-  private AudioDeviceInfo communicationDevice = null;
+  private static final CopyOnWriteArrayList<AudioDeviceInfo> inputDevices =
+      new CopyOnWriteArrayList<>();
+  private static final CopyOnWriteArrayList<AudioDeviceInfo> outputDevices =
+      new CopyOnWriteArrayList<>();
+  private static final CopyOnWriteArrayList<AudioDeviceInfo> availableCommunicationDevices =
+      new CopyOnWriteArrayList<>();
+  private static volatile AudioDeviceInfo communicationDevice = null;
   private static boolean lockCommunicationDevice = false;
   private final List<KeyEvent> dispatchedMediaKeyEvents = new ArrayList<>();
   private static boolean isHotwordStreamSupportedForLookbackAudio = false;
@@ -247,6 +254,7 @@ public class ShadowAudioManager {
 
   @Resetter
   public static void reset() {
+    audioDeviceCallbacks.clear();
     ringerMode = AudioManager.RINGER_MODE_NORMAL;
     mode = AudioManager.MODE_NORMAL;
     lockMode = false;
@@ -257,6 +265,11 @@ public class ShadowAudioManager {
     isMusicActive = false;
     wiredHeadsetOn = false;
     isBluetoothScoAvailableOffCall = false;
+    outputDevicesWithDirectProfiles.clear();
+    inputDevices.clear();
+    outputDevices.clear();
+    availableCommunicationDevices.clear();
+    communicationDevice = null;
     lockCommunicationDevice = false;
     isHotwordStreamSupportedForLookbackAudio = false;
     isHotwordStreamSupportedWithoutLookbackAudio = false;
@@ -581,7 +594,8 @@ public class ShadowAudioManager {
    * boolean)}.
    */
   public void setInputDevices(List<AudioDeviceInfo> inputDevices) {
-    this.inputDevices = new ArrayList<>(inputDevices);
+    ShadowAudioManager.inputDevices.clear();
+    ShadowAudioManager.inputDevices.addAll(inputDevices);
   }
 
   /**
@@ -596,7 +610,8 @@ public class ShadowAudioManager {
    * boolean)}.
    */
   public void setOutputDevices(List<AudioDeviceInfo> outputDevices) {
-    this.outputDevices = new ArrayList<>(outputDevices);
+    ShadowAudioManager.outputDevices.clear();
+    ShadowAudioManager.outputDevices.addAll(outputDevices);
   }
 
   /**
@@ -613,7 +628,8 @@ public class ShadowAudioManager {
   @RequiresApi(VERSION_CODES.S)
   public void setAvailableCommunicationDevices(
       List<AudioDeviceInfo> availableCommunicationDevices) {
-    this.availableCommunicationDevices = new ArrayList<>(availableCommunicationDevices);
+    ShadowAudioManager.availableCommunicationDevices.clear();
+    ShadowAudioManager.availableCommunicationDevices.addAll(availableCommunicationDevices);
   }
 
   /**
@@ -621,8 +637,7 @@ public class ShadowAudioManager {
    * the device was not present before and indicated by {@code notifyAudioDeviceCallbacks}.
    */
   public void addInputDevice(AudioDeviceInfo inputDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed =
-        !this.inputDevices.contains(inputDevice) && this.inputDevices.add(inputDevice);
+    boolean changed = inputDevices.addIfAbsent(inputDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(inputDevice), /* added= */ true);
     }
@@ -633,7 +648,7 @@ public class ShadowAudioManager {
    * if the device was present before and indicated by {@code notifyAudioDeviceCallbacks}.
    */
   public void removeInputDevice(AudioDeviceInfo inputDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed = this.inputDevices.remove(inputDevice);
+    boolean changed = inputDevices.remove(inputDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(inputDevice), /* added= */ false);
     }
@@ -644,8 +659,7 @@ public class ShadowAudioManager {
    * the device was not present before and indicated by {@code notifyAudioDeviceCallbacks}.
    */
   public void addOutputDevice(AudioDeviceInfo outputDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed =
-        !this.outputDevices.contains(outputDevice) && this.outputDevices.add(outputDevice);
+    boolean changed = outputDevices.addIfAbsent(outputDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(outputDevice), /* added= */ true);
     }
@@ -656,7 +670,7 @@ public class ShadowAudioManager {
    * if the device was present before and indicated by {@code notifyAudioDeviceCallbacks}.
    */
   public void removeOutputDevice(AudioDeviceInfo outputDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed = this.outputDevices.remove(outputDevice);
+    boolean changed = outputDevices.remove(outputDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(outputDevice), /* added= */ false);
     }
@@ -670,9 +684,7 @@ public class ShadowAudioManager {
   @RequiresApi(VERSION_CODES.S)
   public void addAvailableCommunicationDevice(
       AudioDeviceInfo communicationDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed =
-        !this.availableCommunicationDevices.contains(communicationDevice)
-            && this.availableCommunicationDevices.add(communicationDevice);
+    boolean changed = availableCommunicationDevices.addIfAbsent(communicationDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(communicationDevice), /* added= */ true);
     }
@@ -686,7 +698,7 @@ public class ShadowAudioManager {
   @RequiresApi(VERSION_CODES.S)
   public void removeAvailableCommunicationDevice(
       AudioDeviceInfo communicationDevice, boolean notifyAudioDeviceCallbacks) {
-    boolean changed = this.availableCommunicationDevices.remove(communicationDevice);
+    boolean changed = availableCommunicationDevices.remove(communicationDevice);
     if (changed && notifyAudioDeviceCallbacks) {
       notifyAudioDeviceCallbacks(ImmutableList.of(communicationDevice), /* added= */ false);
     }
@@ -755,7 +767,8 @@ public class ShadowAudioManager {
   @Implementation(minSdk = S)
   protected boolean setCommunicationDevice(AudioDeviceInfo communicationDevice) {
     if (!lockCommunicationDevice) {
-      this.communicationDevice = communicationDevice;
+      ShadowAudioManager.communicationDevice = communicationDevice;
+      callOnCommunicationDeviceChangedListeners(communicationDevice);
     }
     return !lockCommunicationDevice;
   }
@@ -772,12 +785,13 @@ public class ShadowAudioManager {
 
   @Implementation(minSdk = S)
   protected void clearCommunicationDevice() {
-    this.communicationDevice = null;
+    ShadowAudioManager.communicationDevice = null;
+    callOnCommunicationDeviceChangedListeners(null);
   }
 
   @Implementation(minSdk = S)
   protected List<AudioDeviceInfo> getAvailableCommunicationDevices() {
-    return availableCommunicationDevices;
+    return new ArrayList<>(availableCommunicationDevices);
   }
 
   @Implementation(minSdk = UPSIDE_DOWN_CAKE)
@@ -1018,8 +1032,8 @@ public class ShadowAudioManager {
   @Nonnull
   protected List<AudioProfile> getDirectProfilesForAttributes(@Nonnull AudioAttributes attributes) {
     ImmutableSet.Builder<AudioProfile> audioProfiles = new ImmutableSet.Builder<>();
-    for (int i = 0; i < outputDevicesWithDirectProfiles.size(); i++) {
-      audioProfiles.addAll(outputDevicesWithDirectProfiles.get(i).getAudioProfiles());
+    for (AudioDeviceInfo outputDevice : outputDevicesWithDirectProfiles) {
+      audioProfiles.addAll(outputDevice.getAudioProfiles());
     }
     return new ArrayList<>(audioProfiles.build());
   }
@@ -1029,9 +1043,7 @@ public class ShadowAudioManager {
    * {@link AudioDeviceCallback} if the device was not present before.
    */
   public void addOutputDeviceWithDirectProfiles(AudioDeviceInfo outputDevice) {
-    boolean changed =
-        !this.outputDevicesWithDirectProfiles.contains(outputDevice)
-            && this.outputDevicesWithDirectProfiles.add(outputDevice);
+    boolean changed = outputDevicesWithDirectProfiles.addIfAbsent(outputDevice);
     if (changed) {
       notifyAudioDeviceCallbacks(ImmutableList.of(outputDevice), /* added= */ true);
     }
@@ -1042,7 +1054,7 @@ public class ShadowAudioManager {
    * {@link AudioDeviceCallback} if the device was present before.
    */
   public void removeOutputDeviceWithDirectProfiles(AudioDeviceInfo outputDevice) {
-    boolean changed = this.outputDevicesWithDirectProfiles.remove(outputDevice);
+    boolean changed = outputDevicesWithDirectProfiles.remove(outputDevice);
     if (changed) {
       notifyAudioDeviceCallbacks(ImmutableList.of(outputDevice), /* added= */ false);
     }

@@ -1301,6 +1301,116 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
+  public void getApplicationInfoAsUser_thisApplication_reflectsInstalledPackage() throws Exception {
+    ApplicationInfo installedInfo =
+        shadowOf(packageManager)
+            .getInternalMutablePackageInfo(context.getPackageName())
+            .applicationInfo;
+    installedInfo.descriptionRes = 1234;
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(context.getPackageName(), 0, /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(context.getPackageName());
+    assertThat(info.descriptionRes).isEqualTo(1234);
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_thisApplication_reflectsInstalledPackage_withApplicationInfoFlags()
+          throws Exception {
+    ApplicationInfo installedInfo =
+        shadowOf(packageManager)
+            .getInternalMutablePackageInfo(context.getPackageName())
+            .applicationInfo;
+    installedInfo.descriptionRes = 1234;
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(
+            context.getPackageName(), ApplicationInfoFlags.of(0), /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(context.getPackageName());
+    assertThat(info.descriptionRes).isEqualTo(1234);
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_uninstalledApplication_dontIncludeUninstalled() {
+    shadowOf(packageManager).deletePackage(context.getPackageName());
+
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(context.getPackageName(), 0, /* userId= */ 0));
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_uninstalledApplication_dontIncludeUninstalled_withApplicationInfoFlags() {
+    shadowOf(packageManager).deletePackage(context.getPackageName());
+
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(
+                context.getPackageName(), ApplicationInfoFlags.of(0), /* userId= */ 0));
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_otherApplication() throws Exception {
+    PackageInfo packageInfo = new PackageInfo();
+    packageInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo = new ApplicationInfo();
+    packageInfo.applicationInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo.name = TEST_PACKAGE_LABEL;
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(TEST_PACKAGE_NAME, 0, /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(TEST_PACKAGE_NAME);
+    assertThat(packageManager.getApplicationLabel(info).toString()).isEqualTo(TEST_PACKAGE_LABEL);
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void getApplicationInfoAsUser_otherApplication_withApplicationInfoFlags()
+      throws Exception {
+    PackageInfo packageInfo = new PackageInfo();
+    packageInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo = new ApplicationInfo();
+    packageInfo.applicationInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo.name = TEST_PACKAGE_LABEL;
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(
+            TEST_PACKAGE_NAME, ApplicationInfoFlags.of(0), /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(TEST_PACKAGE_NAME);
+    assertThat(packageManager.getApplicationLabel(info).toString()).isEqualTo(TEST_PACKAGE_LABEL);
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_whenUnknown_shouldThrowNameNotFoundException() {
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () -> packageManager.getApplicationInfoAsUser("unknown_package", 0, /* userId= */ 0));
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_whenUnknown_shouldThrowNameNotFoundException_withApplicationInfoFlags() {
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(
+                "unknown_package", ApplicationInfoFlags.of(0), /* userId= */ 0));
+  }
+
+  @Test
   public void getApplicationInfo_readsValuesFromSetPackageArchiveInfo() {
     PackageInfo packageInfo = new PackageInfo();
     packageInfo.packageName = "some.package.name";

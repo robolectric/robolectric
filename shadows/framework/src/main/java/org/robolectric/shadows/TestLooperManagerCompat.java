@@ -145,6 +145,10 @@ final class TestLooperManagerCompat implements AutoCloseable {
     }
   }
 
+  Message next() {
+    return reflector(LegacyMessageQueueReflector.class, queue).next();
+  }
+
   private MessageQueue getQueue() {
     return queue;
   }
@@ -200,5 +204,8 @@ final class TestLooperManagerCompat implements AutoCloseable {
 
     @Direct
     Message pollForTest();
+
+    @Direct
+    Message next();
   }
 }

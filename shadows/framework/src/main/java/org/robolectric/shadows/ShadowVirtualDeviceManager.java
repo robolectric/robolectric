@@ -8,6 +8,7 @@ import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static java.util.Objects.requireNonNull;
 import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.util.reflector.Reflector.reflector;
+import static org.robolectric.versioning.VersionCalculator.POST_CINNAMON_BUN;
 
 import android.app.PendingIntent;
 import android.companion.virtual.IVirtualDevice;
@@ -38,6 +39,7 @@ import android.hardware.input.VirtualTouchscreenConfig;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.RemoteException;
+import android.view.Display;
 import android.view.Surface;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -166,6 +168,27 @@ public class ShadowVirtualDeviceManager {
   }
 
   @Implementation
+  protected int getDeviceIdForDisplayId(int displayId) {
+    // Returning Context.DEVICE_ID_DEFAULT for Display.INVALID_DISPLAY and unknown displays matches
+    // upstream VirtualDeviceManager#getDeviceIdForDisplayId behavior.
+    if (displayId == Display.DEFAULT_DISPLAY || displayId == Display.INVALID_DISPLAY) {
+      return Context.DEVICE_ID_DEFAULT;
+    }
+    for (VirtualDeviceManager.VirtualDevice virtualDevice : mVirtualDevices) {
+      ShadowVirtualDevice shadowVirtualDevice = Shadow.extract(virtualDevice);
+      if (shadowVirtualDevice.ownsDisplay(displayId)) {
+        return virtualDevice.getDeviceId();
+      }
+    }
+    return Context.DEVICE_ID_DEFAULT;
+  }
+
+  @Implementation(minSdk = POST_CINNAMON_BUN)
+  protected int getContextDeviceIdForDisplayId(int displayId) {
+    return getDeviceIdForDisplayId(displayId);
+  }
+
+  @Implementation
   protected boolean isValidVirtualDeviceId(int deviceId) {
     return mVirtualDevices.stream()
         .anyMatch(virtualDevice -> virtualDevice.getDeviceId() == deviceId);
@@ -261,6 +284,10 @@ public class ShadowVirtualDeviceManager {
 
     public int[] getDisplayIds() {
       return displayIds.stream().mapToInt(i -> (int) i).toArray();
+    }
+
+    boolean ownsDisplay(int displayId) {
+      return displayIds.contains(displayId);
     }
 
     public boolean isClosed() {
@@ -414,11 +441,26 @@ public class ShadowVirtualDeviceManager {
         @Nullable Executor executor,
         @Nullable VirtualDisplay.Callback callback) {
       // Pre-register the display ID that DisplayManagerGlobal will assign so that synchronous
-      // DisplayListener.onDisplayAdded callbacks can see it in getDisplayIds().
+      // DisplayListener.onDisplayAdded callbacks can see it in getDisplayIds() and
+      // getDeviceIdForDisplayId().
       DisplayManagerGlobal displayManagerGlobal = DisplayManagerGlobal.getInstance();
       ShadowDisplayManagerGlobal shadowDisplayManagerGlobal = Shadow.extract(displayManagerGlobal);
-      displayIds.add(shadowDisplayManagerGlobal.getNextDisplayId());
-      return displayManagerGlobal.createVirtualDisplay(context, null, config, callback, executor);
+      int nextDisplayId = shadowDisplayManagerGlobal.getNextDisplayId();
+      displayIds.add(nextDisplayId);
+      Runnable onDisplayRemoved = () -> displayIds.remove(Integer.valueOf(nextDisplayId));
+      shadowDisplayManagerGlobal.registerDisplayRemovalCallback(nextDisplayId, onDisplayRemoved);
+      VirtualDisplay virtualDisplay = null;
+      try {
+        virtualDisplay =
+            displayManagerGlobal.createVirtualDisplay(context, null, config, callback, executor);
+      } finally {
+        if (virtualDisplay == null) {
+          shadowDisplayManagerGlobal.unregisterDisplayRemovalCallback(
+              nextDisplayId, onDisplayRemoved);
+          displayIds.remove(Integer.valueOf(nextDisplayId));
+        }
+      }
+      return virtualDisplay;
     }
 
     @Implementation
@@ -562,19 +604,21 @@ public class ShadowVirtualDeviceManager {
     }
 
     private void removeDisplays() {
+      if (displayIds.isEmpty()) {
+        return;
+      }
       DisplayManagerGlobal displayManagerGlobal = ShadowDisplayManagerGlobal.getGlobalInstance();
       if (displayManagerGlobal != null) {
         ShadowDisplayManagerGlobal shadowDisplayManagerGlobal =
             Shadow.extract(displayManagerGlobal);
-        for (int displayId : displayIds) {
-          try {
+        for (int displayId : new ArrayList<>(displayIds)) {
+          if (displayIds.remove(Integer.valueOf(displayId))) {
             shadowDisplayManagerGlobal.removeDisplay(displayId);
-          } catch (IllegalStateException e) {
-            // Display was already removed (e.g. via VirtualDisplay.release()).
           }
         }
+      } else {
+        displayIds.clear();
       }
-      displayIds.clear();
     }
   }
 

@@ -1505,6 +1505,27 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation
+  protected ApplicationInfo getApplicationInfoAsUser(String packageName, int flags, int userId)
+      throws NameNotFoundException {
+    // UserId is ignored because we don't currently support multi-profile calls.
+    return getApplicationInfo(packageName, flags);
+  }
+
+  /**
+   * In Android T, an overloaded one which has parameter type of {@link
+   * PackageManager.ApplicationInfoFlags}.
+   */
+  @Implementation(minSdk = TIRAMISU)
+  protected ApplicationInfo getApplicationInfoAsUser(
+      String packageName,
+      @ClassName("android.content.pm.PackageManager$ApplicationInfoFlags") Object flagsObject,
+      int userId)
+      throws NameNotFoundException {
+    // UserId is ignored because we don't currently support multi-profile calls.
+    return getApplicationInfo(packageName, flagsObject);
+  }
+
+  @Implementation
   protected int[] getPackageGids(String packageName) throws NameNotFoundException {
     return new int[0];
   }

@@ -25,7 +25,9 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongConsumer;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.LooperMode.Mode;
@@ -33,6 +35,7 @@ import org.robolectric.pluginapi.perf.Metadata;
 import org.robolectric.pluginapi.perf.PerfStatsReporter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowChoreographer;
+import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPausedLooper;
@@ -47,6 +50,9 @@ import org.robolectric.util.inject.Injector;
 /** The main entry point for the Robolectric Simulator for use in existing Robolectric tests. */
 @Beta
 public final class Simulator {
+
+  static final String FPS_PROPERTY = "robolectric.simulator.fps";
+  private static final int DEFAULT_FPS = 60;
 
   private boolean headless = false;
   private RemoteControl remoteControl = null;
@@ -83,8 +89,7 @@ public final class Simulator {
     Preconditions.checkState(ShadowLooper.looperMode() != Mode.LEGACY);
     ShadowView.setUseRealViewAnimations(true);
     ShadowView.setUseRealDrawTraversals(true);
-    ShadowChoreographer.setPaused(true);
-    ShadowChoreographer.setFrameDelay(Duration.ofMillis(15));
+    configureChoreographer();
     ShadowLog.setCaptureLogsEnabled(false);
 
     setupPerfStats();
@@ -107,7 +112,8 @@ public final class Simulator {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
       } else {
-        Robolectric.setupActivity(this.activityClassToLaunch);
+        ShadowInstrumentation.runOnMainSyncNoIdle(
+            () -> Robolectric.setupActivity(this.activityClassToLaunch));
       }
     }
 
@@ -115,7 +121,23 @@ public final class Simulator {
     postMotionEvent(width, height);
 
     connectRemoteControl();
-    loop();
+    loop(remoteControl::onCycle);
+  }
+
+  static void configureChoreographer() {
+    if (ShadowLooper.looperMode() != Mode.RUNNING) {
+      ShadowChoreographer.setPaused(true);
+    }
+    ShadowChoreographer.setFrameDelay(getFrameDelay());
+  }
+
+  /**
+   * Returns the configured Choreographer frame delay based on {@code robolectric.simulator.fps}.
+   */
+  static Duration getFrameDelay() {
+    int fps = Integer.getInteger(FPS_PROPERTY, DEFAULT_FPS);
+    Preconditions.checkArgument(fps > 0 && fps <= 1000, "Invalid %s: %s", FPS_PROPERTY, fps);
+    return Duration.ofSeconds(1).dividedBy(fps);
   }
 
   /** Returns whether there is a display that a window can be shown on, like AWT decides it. */
@@ -127,50 +149,61 @@ public final class Simulator {
     return !Strings.nullToEmpty(environment.get("DISPLAY")).trim().isEmpty();
   }
 
-  private void loop() {
-    ShadowPausedLooper shadowLooper = Shadow.extract(Looper.myLooper());
+  void loop(LongConsumer onCycle) {
+    ShadowPausedLooper shadowLooper = Shadow.extract(Looper.getMainLooper());
     shadowLooper.idle();
-    Choreographer.getInstance().postFrameCallback(new SimulatorFrameCallback());
-    AtomicBoolean running = new AtomicBoolean(true);
-    Runtime.getRuntime().addShutdownHook(new Thread(() -> running.set(false)));
-    // Advance ShadowSystemClock by all elapsed wall-clock time, including the time idle() spends
-    // rendering and capturing frames. Otherwise the clock falls behind by each frame's render
-    // time, and poll() waits a full vsync interval after every frame instead of overlapping it.
-    long lastSystemTime = System.nanoTime();
-    while (running.get()) {
-      // Find the next simulated time at which the main looper has work: the earlier of its next
-      // delayed message and the next Choreographer vsync. Either is 0 when nothing is scheduled,
-      // so only take the minimum when both are set. (SimulatorFrameCallback re-posts itself every
-      // frame, so a vsync is normally always scheduled.)
-      long nextTaskTime = shadowLooper.getNextScheduledTaskTime().toMillis();
-      long nextVsyncTime = ShadowChoreographer.getNextVsyncTime();
-      long timeoutTime =
-          nextTaskTime == 0 || nextVsyncTime == 0
-              ? max(nextTaskTime, nextVsyncTime)
-              : min(nextTaskTime, nextVsyncTime);
+    if (ShadowLooper.looperMode() == Mode.RUNNING) {
+      onCycle.accept(SystemClock.uptimeNanos());
+      CountDownLatch shutdownLatch = new CountDownLatch(1);
+      Runtime.getRuntime().addShutdownHook(new Thread(shutdownLatch::countDown));
+      try {
+        shutdownLatch.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    } else {
+      Choreographer.getInstance().postFrameCallback(new SimulatorFrameCallback());
+      AtomicBoolean running = new AtomicBoolean(true);
+      Runtime.getRuntime().addShutdownHook(new Thread(() -> running.set(false)));
+      // Advance ShadowSystemClock by all elapsed wall-clock time, including the time idle() spends
+      // rendering and capturing frames. Otherwise the clock falls behind by each frame's render
+      // time, and poll() waits a full vsync interval after every frame instead of overlapping it.
+      long lastSystemTime = System.nanoTime();
+      while (running.get()) {
+        // Find the next simulated time at which the main looper has work: the earlier of its next
+        // delayed message and the next Choreographer vsync. Either is 0 when nothing is scheduled,
+        // so only take the minimum when both are set. (SimulatorFrameCallback re-posts itself every
+        // frame, so a vsync is normally always scheduled.)
+        long nextTaskTime = shadowLooper.getNextScheduledTaskTime().toMillis();
+        long nextVsyncTime = ShadowChoreographer.getNextVsyncTime();
+        long timeoutTime =
+            nextTaskTime == 0 || nextVsyncTime == 0
+                ? max(nextTaskTime, nextVsyncTime)
+                : min(nextTaskTime, nextVsyncTime);
 
-      // Sleep in real time until that work is due, or until another thread (such as input from
-      // the UI or a remote control) posts a message to the main looper. poll(0) waits forever, so
-      // pass 0 only when nothing is scheduled, and at least 1 ms when the deadline has passed.
-      shadowLooper.poll(timeoutTime == 0 ? 0 : max(1, timeoutTime - SystemClock.uptimeMillis()));
+        // Sleep in real time until that work is due, or until another thread (such as input from
+        // the UI or a remote control) posts a message to the main looper. poll(0) waits forever,
+        // so pass 0 only when nothing is scheduled, and at least 1 ms when the deadline has passed.
+        shadowLooper.poll(timeoutTime == 0 ? 0 : max(1, timeoutTime - SystemClock.uptimeMillis()));
 
-      // Advance the simulated clock by the real time spent sleeping, so that everything scheduled
-      // up to now (including the vsync, if it was what woke us) is due.
-      long afterPollTime = System.nanoTime();
-      ShadowSystemClock.advanceBy(Duration.ofNanos(afterPollTime - lastSystemTime));
-      lastSystemTime = afterPollTime;
+        // Advance the simulated clock by the real time spent sleeping, so that everything scheduled
+        // up to now (including the vsync, if it was what woke us) is due.
+        long afterPollTime = System.nanoTime();
+        ShadowSystemClock.advanceBy(Duration.ofNanos(afterPollTime - lastSystemTime));
+        lastSystemTime = afterPollTime;
 
-      // Run everything that is due: posted messages and, if the vsync came due, a Choreographer
-      // frame, which lays out, draws, and captures the screen. Then tell the remote control that a
-      // cycle finished.
-      shadowLooper.idle();
-      remoteControl.onCycle(SystemClock.uptimeNanos());
+        // Run everything that is due: posted messages and, if the vsync came due, a Choreographer
+        // frame, which lays out, draws, and captures the screen. Then tell the remote control that
+        // a cycle finished.
+        shadowLooper.idle();
+        onCycle.accept(SystemClock.uptimeNanos());
 
-      // Advance the simulated clock by the real time idle() took (mostly rendering), so the next
-      // timeout is measured from now rather than from before the frame was rendered.
-      long afterIdleTime = System.nanoTime();
-      ShadowSystemClock.advanceBy(Duration.ofNanos(afterIdleTime - lastSystemTime));
-      lastSystemTime = afterIdleTime;
+        // Advance the simulated clock by the real time idle() took (mostly rendering), so the next
+        // timeout is measured from now rather than from before the frame was rendered.
+        long afterIdleTime = System.nanoTime();
+        ShadowSystemClock.advanceBy(Duration.ofNanos(afterIdleTime - lastSystemTime));
+        lastSystemTime = afterIdleTime;
+      }
     }
   }
 

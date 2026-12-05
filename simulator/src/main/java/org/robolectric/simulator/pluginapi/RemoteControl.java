@@ -10,9 +10,10 @@ public interface RemoteControl {
   void connect(UiAutomation uiAutomation, Looper looper);
 
   /**
-   * Informs the RemoteControl that the Simulator has gone through another cycle.
+   * Informs the RemoteControl that the Simulator has completed a loop cycle.
    *
-   * <p>Since this is called in every cycle, it needs to be *fast*. Use it to signal other threads.
+   * <p>Called at least once after startup; in {@code PAUSED} mode, this is called after every
+   * cycle, so it needs to be *fast*. Use it to signal other threads.
    *
    * @param uptimeNanos Current uptime.
    */

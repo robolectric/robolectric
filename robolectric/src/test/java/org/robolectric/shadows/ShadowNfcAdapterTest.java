@@ -1,5 +1,10 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.BAKLAVA;
+import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
+import static android.os.Build.VERSION_CODES.R;
+import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
@@ -8,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.robolectric.Shadows.shadowOf;
 import static org.robolectric.util.reflector.Reflector.reflector;
+import static org.robolectric.versioning.VersionCalculator.POST_CINNAMON_BUN;
 
 import android.app.Activity;
 import android.app.Application;
@@ -16,9 +22,12 @@ import android.nfc.NdefMessage;
 import android.nfc.NdefRecord;
 import android.nfc.NfcAdapter;
 import android.nfc.NfcAntennaInfo;
+import android.nfc.NfcManager;
 import android.nfc.Tag;
+import android.nfc.cardemulation.CardEmulation;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.DeadObjectException;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.Collections;
 import org.junit.Before;
@@ -27,6 +36,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.ForType;
 
 @RunWith(AndroidJUnit4.class)
@@ -105,6 +115,91 @@ public class ShadowNfcAdapterTest {
   }
 
   @Test
+  @Config(maxSdk = VANILLA_ICE_CREAM)
+  public void isEnabled_nfcServiceDead_returnsFalse() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    shadowOf(adapter).setEnabled(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    assertThat(adapter.isEnabled()).isFalse();
+  }
+
+  // Only these releases rethrow the failure of the dead service. The others return false.
+  @Test
+  @Config(minSdk = BAKLAVA, maxSdk = CINNAMON_BUN)
+  public void isEnabled_nfcServiceDead_throwsDeadObjectException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    RuntimeException exception = assertThrows(RuntimeException.class, adapter::isEnabled);
+    assertThat(exception).hasCauseThat().isInstanceOf(DeadObjectException.class);
+  }
+
+  @Test
+  @Config(minSdk = POST_CINNAMON_BUN)
+  public void isEnabled_nfcServiceDeadPostCinnamonBun_returnsFalse() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    shadowOf(adapter).setEnabled(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    assertThat(adapter.isEnabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = VANILLA_ICE_CREAM)
+  public void isEnabled_nfcServiceDeadAndAdapterSetUpFailed_throwsNullPointerException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    failToSetUpNfcAdapter();
+
+    assertThrows(NullPointerException.class, adapter::isEnabled);
+  }
+
+  @Test
+  public void isEnabled_nfcServiceBackAlive_returnsEnabledState() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    shadowOf(adapter).setEnabled(true);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
+
+    assertThat(adapter.isEnabled()).isTrue();
+  }
+
+  // Only these releases rethrow the failure of the dead service.
+  @Test
+  @Config(minSdk = BAKLAVA, maxSdk = CINNAMON_BUN)
+  public void cardEmulationGetInstance_nfcServiceDead_throwsDeadObjectException() {
+    shadowOf(context.getPackageManager())
+        .setSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION, /* supported= */ true);
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    RuntimeException exception =
+        assertThrows(RuntimeException.class, () -> CardEmulation.getInstance(adapter));
+    assertThat(exception).hasCauseThat().isInstanceOf(DeadObjectException.class);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = VANILLA_ICE_CREAM)
+  public void cardEmulationGetInstance_nfcServiceBackAfterAdapterSetUpFailed_throwsNpe() {
+    shadowOf(context.getPackageManager())
+        .setSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION, /* supported= */ true);
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+    failToSetUpNfcAdapter();
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
+
+    assertThrows(NullPointerException.class, () -> CardEmulation.getInstance(adapter));
+  }
+
+  @Test
   @Config(minSdk = Build.VERSION_CODES.Q)
   public void isSecureNfcSupported_shouldReturnSupportedState() {
     NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
@@ -159,6 +254,61 @@ public class ShadowNfcAdapterTest {
     NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
 
     assertThat(adapter).isNull();
+  }
+
+  @Test
+  public void getNfcAdapter_nfcServiceDead_returnsNull() {
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+
+    assertThat(adapter).isNull();
+  }
+
+  @Test
+  @Config(maxSdk = R)
+  public void getNfcAdapter_nfcServiceDeadAfterAdapterSetUp_returnsAdapter() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    NfcAdapter adapterAgain = NfcAdapter.getDefaultAdapter(context);
+
+    assertThat(adapterAgain).isSameInstanceAs(adapter);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getNfcAdapter_nfcServiceDeadAfterAdapterSetUp_returnsNull() {
+    NfcAdapter unused = NfcAdapter.getDefaultAdapter(context);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+
+    assertThat(adapter).isNull();
+  }
+
+  // Before V, a context that looks up its adapter while the NFC service is dead can stay without
+  // one.
+  @Test
+  @Config(minSdk = VANILLA_ICE_CREAM)
+  public void getNfcAdapter_nfcServiceBackAlive_returnsNonNull() {
+    ShadowNfcAdapter.setNfcServiceDead(true);
+    NfcAdapter unused = NfcAdapter.getDefaultAdapter(context);
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
+
+    assertThat(NfcAdapter.getDefaultAdapter(context)).isNotNull();
+  }
+
+  @Test
+  public void reset_clearsNfcService() {
+    NfcAdapter unused = NfcAdapter.getDefaultAdapter(context);
+
+    ShadowNfcAdapter.reset();
+
+    // As in a new process, so that setNfcServiceDead doesn't depend on the tests that ran before.
+    Object nfcService = ReflectionHelpers.getStaticField(NfcAdapter.class, "sService");
+    assertThat(nfcService).isNull();
   }
 
   @Test
@@ -342,6 +492,19 @@ public class ShadowNfcAdapterTest {
 
     adapterReflector.setObserveModeEnabled(true);
     assertThat(adapterReflector.isObserveModeEnabled()).isFalse();
+  }
+
+  /**
+   * Makes {@link NfcAdapter} drop its service interface, as it does from U when it fails to set
+   * itself up again while the NFC service is dead.
+   */
+  private void failToSetUpNfcAdapter() {
+    // Without the NFC service, NfcAdapter forgets that it was set up.
+    assertThat(NfcAdapter.getDefaultAdapter(context)).isNull();
+    // A context that has no NfcManager yet makes NfcAdapter set itself up again.
+    NfcManager nfcManager =
+        context.createDeviceProtectedStorageContext().getSystemService(NfcManager.class);
+    assertThat(nfcManager.getDefaultAdapter()).isNull();
   }
 
   // TODO: delete when this test compiles against V sdk

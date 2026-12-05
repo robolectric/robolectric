@@ -1,14 +1,17 @@
 package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.N_MR1;
+import static android.os.Build.VERSION_CODES.P;
 import static com.google.common.truth.Truth.assertThat;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.ActivityThread;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -144,5 +147,38 @@ public class ShadowInstrumentationTest {
   @Test
   public void getUiAutomation() {
     assertThat(InstrumentationRegistry.getInstrumentation().getUiAutomation()).isNotNull();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void startActivitySync_withNullOptions_startsActivity() {
+    Context context = ApplicationProvider.getApplicationContext();
+    shadowOf(context.getPackageManager())
+        .addActivityIfNotPresent(new ComponentName(context, Activity.class));
+    Intent intent = new Intent(context, Activity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    Activity activity =
+        InstrumentationRegistry.getInstrumentation().startActivitySync(intent, /* options= */ null);
+
+    assertThat(activity).isNotNull();
+    assertThat(activity.getIntent().getComponent())
+        .isEqualTo(new ComponentName(context, Activity.class));
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void startActivitySync_withActivityOptions_appliesLaunchDisplayId() {
+    Context context = ApplicationProvider.getApplicationContext();
+    shadowOf(context.getPackageManager())
+        .addActivityIfNotPresent(new ComponentName(context, Activity.class));
+    int displayId = ShadowDisplayManager.addDisplay("");
+    Intent intent = new Intent(context, Activity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
+
+    Activity activity =
+        InstrumentationRegistry.getInstrumentation().startActivitySync(intent, options);
+
+    assertThat(activity).isNotNull();
+    assertThat(activity.getWindowManager().getDefaultDisplay().getDisplayId()).isEqualTo(displayId);
   }
 }

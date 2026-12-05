@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Filter;
@@ -73,14 +74,15 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
   @RealObject private Looper realLooper;
 
+  // Effectively final and non-null after __constructor__ runs.
   private LooperControlService looperControlService;
 
   @Implementation
   protected void __constructor__(boolean quitAllowed) {
     invokeConstructor(Looper.class, realLooper, from(boolean.class, quitAllowed));
 
-    loopingLoopers.add(realLooper);
     looperControlService = new LooperControlService(realLooper);
+    loopingLoopers.add(realLooper);
   }
 
   protected static Collection<Looper> getLoopers() {
@@ -107,7 +109,11 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
   @Override
   public void idleFor(Duration idleForDuration) {
-    looperControlService.executeControlTask(new IdleForRunnable(idleForDuration));
+    if (looperMode() == LooperMode.Mode.RUNNING) {
+      looperControlService.executeControlTask(new RunningClockIdleForRunnable(idleForDuration));
+    } else {
+      looperControlService.executeControlTask(new IdleForRunnable(idleForDuration));
+    }
   }
 
   @Override
@@ -145,7 +151,8 @@ public final class ShadowPausedLooper extends ShadowLooper {
     // Do not use looperMode() here, because its cached value might already have been reset
     LooperMode.Mode looperMode = ConfigurationRegistry.get(LooperMode.Mode.class);
     if (realLooper == Looper.getMainLooper()
-        && looperMode != LooperMode.Mode.INSTRUMENTATION_TEST) {
+        && looperMode != LooperMode.Mode.INSTRUMENTATION_TEST
+        && looperMode != LooperMode.Mode.RUNNING) {
       throw new UnsupportedOperationException("main looper cannot be unpaused");
     }
     looperControlService.unpause();
@@ -203,6 +210,10 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
   @Override
   public void runUntilEmpty() {
+    if (looperMode() == LooperMode.Mode.RUNNING) {
+      throw new UnsupportedOperationException(
+          "this action is not supported in " + looperMode() + " mode.");
+    }
     looperControlService.executeControlTask(new RunToEmptyRunnable());
   }
 
@@ -232,7 +243,11 @@ public final class ShadowPausedLooper extends ShadowLooper {
    * underlying runtime exceptions to the caller.
    */
   public void postSync(Runnable runnable) {
-    looperControlService.executeControlTask(new PostAndIdleToRunnable(runnable));
+    if (looperMode() == LooperMode.Mode.RUNNING) {
+      looperControlService.executeControlTask(new RunningClockPostAndIdleToRunnable(runnable));
+    } else {
+      looperControlService.executeControlTask(new PostAndIdleToRunnable(runnable));
+    }
   }
 
   /**
@@ -356,6 +371,7 @@ public final class ShadowPausedLooper extends ShadowLooper {
 
     switch (ConfigurationRegistry.get(LooperMode.Mode.class)) {
       case INSTRUMENTATION_TEST:
+      case RUNNING:
         if (mainLooper == null) {
           ConditionVariable mainThreadPrepared = new ConditionVariable();
           Thread mainThread =
@@ -385,15 +401,13 @@ public final class ShadowPausedLooper extends ShadowLooper {
         break;
       default:
         throw new UnsupportedOperationException(
-            "Only supports INSTRUMENTATION_TEST and PAUSED LooperMode.");
+            "Only supports INSTRUMENTATION_TEST, RUNNING and PAUSED LooperMode.");
     }
   }
 
   @VisibleForTesting
   synchronized void resetLooperToInitialState() {
-    if (looperControlService != null) {
-      looperControlService.reset();
-    }
+    looperControlService.reset();
   }
 
   @Filter(order = Order.AFTER)
@@ -439,6 +453,23 @@ public final class ShadowPausedLooper extends ShadowLooper {
         return looperManager.poll();
       }
       return null;
+    }
+  }
+
+  /**
+   * Retrieves the next message and blocks until a message is available. Only for use in RUNNING
+   * mode.
+   *
+   * <p>Note: Delegates to {@link MessageQueue#next()}, which mutates {@code mPendingIdleHandlers}.
+   * Calling {@code idleFor} or {@code postSync} re-entrantly from an {@link IdleHandler} in RUNNING
+   * mode is not supported.
+   */
+  private Message getBlockingNext() {
+    checkState(
+        Thread.currentThread() == realLooper.getThread(),
+        "getBlockingNext is only supported from looper thread");
+    try (TestLooperManagerCompat looperManager = TestLooperManagerCompat.acquire(realLooper)) {
+      return looperManager.next();
     }
   }
 
@@ -553,6 +584,44 @@ public final class ShadowPausedLooper extends ShadowLooper {
     }
   }
 
+  private class RunningClockIdleForRunnable implements Runnable {
+    private final Duration idleForDuration;
+    private final IdlingRunnable idleRunnable = new IdlingRunnable();
+
+    RunningClockIdleForRunnable(Duration duration) {
+      super();
+      this.idleForDuration = duration;
+    }
+
+    @Override
+    public void run() {
+      checkState(looperMode() == LooperMode.Mode.RUNNING);
+      checkState(Looper.myLooper() == realLooper);
+      // In RUNNING mode, time advances automatically in real time. We post a marker runnable
+      // delayed by the idle duration and sequentially execute messages in the queue until the
+      // marker runnable is reached. This ensures all tasks scheduled within the given duration
+      // have executed before unblocking.
+      AtomicBoolean executed = new AtomicBoolean(false);
+      Runnable markerRunnable = () -> executed.set(true);
+      new Handler(realLooper).postDelayed(markerRunnable, Math.max(0, idleForDuration.toMillis()));
+      Message lastMsg = null;
+      while (!executed.get()) {
+        Message msg = getBlockingNext();
+        if (msg == null) {
+          break;
+        }
+        msg.getTarget().dispatchMessage(msg);
+        shadowMsg(msg).recycleUnchecked();
+        lastMsg = msg;
+      }
+      // getBlockingNext() already invokes IdleHandlers via MessageQueue.next() during waits;
+      // trigger once after exiting rather than on each loop iteration.
+      triggerIdleHandlersIfNeeded(lastMsg);
+
+      idleRunnable.run();
+    }
+  }
+
   private class IdlingRunnable implements Runnable {
 
     @Override
@@ -563,8 +632,8 @@ public final class ShadowPausedLooper extends ShadowLooper {
           break;
         }
         msg.getTarget().dispatchMessage(msg);
-        shadowMsg(msg).recycleUnchecked();
         triggerIdleHandlersIfNeeded(msg);
+        shadowMsg(msg).recycleUnchecked();
       }
     }
   }
@@ -582,6 +651,7 @@ public final class ShadowPausedLooper extends ShadowLooper {
         ShadowPausedSystemClock.internalAdvanceTo(shadowMsg(msg).getWhen());
         msg.getTarget().dispatchMessage(msg);
         triggerIdleHandlersIfNeeded(msg);
+        shadowMsg(msg).recycleUnchecked();
       }
     }
   }
@@ -601,15 +671,56 @@ public final class ShadowPausedLooper extends ShadowLooper {
     @Override
     public void run() {
       new Handler(realLooper).post(runnable);
+      boolean foundRunnable = false;
       Message msg;
       do {
         msg = getNextExecutableMessage();
         if (msg == null) {
           throw new IllegalStateException("Runnable is not in the queue");
         }
+        if (msg.getCallback() == runnable) {
+          foundRunnable = true;
+        }
         msg.getTarget().dispatchMessage(msg);
         triggerIdleHandlersIfNeeded(msg);
-      } while (msg.getCallback() != runnable);
+        shadowMsg(msg).recycleUnchecked();
+      } while (!foundRunnable);
+    }
+  }
+
+  private class RunningClockPostAndIdleToRunnable implements Runnable {
+    private final Runnable runnable;
+
+    RunningClockPostAndIdleToRunnable(Runnable runnable) {
+      this.runnable = runnable;
+    }
+
+    @Override
+    public void run() {
+      checkState(looperMode() == LooperMode.Mode.RUNNING);
+      AtomicBoolean executed = new AtomicBoolean(false);
+      Runnable wrappedRunnable =
+          () -> {
+            try {
+              runnable.run();
+            } finally {
+              executed.set(true);
+            }
+          };
+      new Handler(realLooper).post(wrappedRunnable);
+      Message lastMsg = null;
+      while (!executed.get()) {
+        Message msg = getBlockingNext();
+        if (msg == null) {
+          throw new IllegalStateException("Runnable is not in the queue");
+        }
+        msg.getTarget().dispatchMessage(msg);
+        shadowMsg(msg).recycleUnchecked();
+        lastMsg = msg;
+      }
+      // getBlockingNext() already invokes IdleHandlers via MessageQueue.next() during waits;
+      // trigger once after exiting rather than on each loop iteration.
+      triggerIdleHandlersIfNeeded(lastMsg);
     }
   }
 
@@ -626,14 +737,19 @@ public final class ShadowPausedLooper extends ShadowLooper {
     public void run() {
       handler.postAtFrontOfQueue(runnable);
       Message msg;
+      boolean foundRunnable = false;
       do {
         msg = getNextExecutableMessage();
         if (msg == null) {
           throw new IllegalStateException("Runnable is not in the queue");
         }
+        if (msg.getCallback() == runnable) {
+          foundRunnable = true;
+        }
         msg.getTarget().dispatchMessage(msg);
+        shadowMsg(msg).recycleUnchecked();
 
-      } while (msg.getCallback() != runnable);
+      } while (!foundRunnable);
     }
   }
 

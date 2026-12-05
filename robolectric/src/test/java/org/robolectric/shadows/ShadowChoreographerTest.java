@@ -80,7 +80,7 @@ public class ShadowChoreographerTest {
   @Test
   public void setPaused_isPaused_doesntRunWhenClockAdvancedLessThanFrameDelay() {
     ShadowChoreographer.setPaused(true);
-    ShadowChoreographer.setFrameDelay(Duration.ofMillis(15));
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(30));
     // post an initial callback which depending on API version may execute at current time
     Choreographer.getInstance().postFrameCallback(frameTimeNanos -> {});
     ShadowLooper.idleMainLooper();
@@ -88,7 +88,7 @@ public class ShadowChoreographerTest {
     AtomicBoolean didRun = new AtomicBoolean();
 
     Choreographer.getInstance().postFrameCallback(frameTimeNanos -> didRun.set(true));
-    ShadowSystemClock.advanceBy(Duration.ofMillis(14));
+    ShadowSystemClock.advanceBy(Duration.ofMillis(29));
     ShadowLooper.idleMainLooper();
 
     assertThat(didRun.get()).isFalse();
