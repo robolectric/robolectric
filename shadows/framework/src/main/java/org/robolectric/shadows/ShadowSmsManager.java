@@ -1,13 +1,16 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.PendingIntent;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.telephony.SmsManager;
+import android.telephony.SubscriptionManager;
 import android.text.TextUtils;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,11 +18,16 @@ import java.util.Map;
 import javax.annotation.Nullable;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Accessor;
+import org.robolectric.util.reflector.ForType;
 
 @Implements(SmsManager.class)
 public class ShadowSmsManager {
+
+  @RealObject private SmsManager realSmsManager;
 
   private String smscAddress;
   private boolean hasSmscAddressPermission = true;
@@ -550,6 +558,26 @@ public class ShadowSmsManager {
   @Implementation(minSdk = R)
   protected static int getDefaultSmsSubscriptionId() {
     return defaultSmsSubscriptionId;
+  }
+
+  /**
+   * Returns the subscription this {@link SmsManager} is for; for the default one, the default SMS
+   * subscription from {@link SubscriptionManager}. On a device the default is asked of the SMS
+   * service, which Robolectric does not run, so the call threw "Sms is not supported" and so did
+   * {@link SmsManager#divideMessage(String)}, which every SMS app calls before sending.
+   */
+  @Implementation(minSdk = Q)
+  protected int getSubscriptionId() {
+    int subId = reflector(SmsManagerReflector.class, realSmsManager).getSubId();
+    return subId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        ? SubscriptionManager.getDefaultSmsSubscriptionId()
+        : subId;
+  }
+
+  @ForType(SmsManager.class)
+  interface SmsManagerReflector {
+    @Accessor("mSubId")
+    int getSubId();
   }
 
   /** Sets the value returned by {@link SmsManager#getSmscAddress()}. */
