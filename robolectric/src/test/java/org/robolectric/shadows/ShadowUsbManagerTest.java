@@ -4,6 +4,7 @@ import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Looper.getMainLooper;
 import static com.google.common.truth.Truth.assertThat;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
@@ -11,7 +12,11 @@ import static org.robolectric.util.ReflectionHelpers.getStaticField;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.usb.UsbAccessory;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
@@ -22,6 +27,7 @@ import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -71,6 +77,119 @@ public class ShadowUsbManagerTest {
   @After
   public void tearDown() throws Exception {
     mock.close();
+  }
+
+  @Test
+  public void requestPermission_grantedDevice_answersGranted() {
+    shadowOf(usbManager).addOrUpdateUsbDevice(usbDevice1, true);
+    List<Intent> results = registerForPermissionResults();
+
+    usbManager.requestPermission(usbDevice1, permissionIntent());
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)).isTrue();
+    assertThat((UsbDevice) results.get(0).getParcelableExtra(UsbManager.EXTRA_DEVICE))
+        .isSameInstanceAs(usbDevice1);
+  }
+
+  @Test
+  public void requestPermission_deviceWithoutPermission_waitsForTheUser() {
+    shadowOf(usbManager).addOrUpdateUsbDevice(usbDevice1, false);
+    List<Intent> results = registerForPermissionResults();
+
+    usbManager.requestPermission(usbDevice1, permissionIntent());
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).isEmpty();
+    assertThat(shadowOf(usbManager).hasPendingPermissionRequest(usbDevice1)).isTrue();
+  }
+
+  @Test
+  public void answerPermissionRequest_granted_grantsAndAnswers() {
+    shadowOf(usbManager).addOrUpdateUsbDevice(usbDevice1, false);
+    List<Intent> results = registerForPermissionResults();
+    usbManager.requestPermission(usbDevice1, permissionIntent());
+
+    shadowOf(usbManager).answerPermissionRequest(usbDevice1, true);
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)).isTrue();
+    assertThat((UsbDevice) results.get(0).getParcelableExtra(UsbManager.EXTRA_DEVICE))
+        .isSameInstanceAs(usbDevice1);
+    assertThat(usbManager.hasPermission(usbDevice1)).isTrue();
+    assertThat(shadowOf(usbManager).hasPendingPermissionRequest(usbDevice1)).isFalse();
+  }
+
+  @Test
+  public void answerPermissionRequest_denied_answersDenied() {
+    shadowOf(usbManager).addOrUpdateUsbDevice(usbDevice1, false);
+    List<Intent> results = registerForPermissionResults();
+    usbManager.requestPermission(usbDevice1, permissionIntent());
+
+    shadowOf(usbManager).answerPermissionRequest(usbDevice1, false);
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, true)).isFalse();
+    assertThat(usbManager.hasPermission(usbDevice1)).isFalse();
+  }
+
+  @Test
+  public void requestPermission_grantedAccessory_answersGranted() {
+    shadowOf(usbManager).setAttachedUsbAccessory(usbAccessory);
+    shadowOf(usbManager).grantPermission(usbAccessory);
+    List<Intent> results = registerForPermissionResults();
+
+    usbManager.requestPermission(usbAccessory, permissionIntent());
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)).isTrue();
+    assertThat((UsbAccessory) results.get(0).getParcelableExtra(UsbManager.EXTRA_ACCESSORY))
+        .isSameInstanceAs(usbAccessory);
+  }
+
+  @Test
+  public void answerPermissionRequest_accessory_grantsAndAnswers() {
+    shadowOf(usbManager).setAttachedUsbAccessory(usbAccessory);
+    List<Intent> results = registerForPermissionResults();
+    usbManager.requestPermission(usbAccessory, permissionIntent());
+    shadowOf(getMainLooper()).idle();
+    assertThat(results).isEmpty();
+
+    shadowOf(usbManager).answerPermissionRequest(usbAccessory, true);
+    shadowOf(getMainLooper()).idle();
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)).isTrue();
+    assertThat(usbManager.hasPermission(usbAccessory)).isTrue();
+  }
+
+  private static final String ACTION_USB_PERMISSION = "org.robolectric.USB_PERMISSION";
+
+  private PendingIntent permissionIntent() {
+    Context context = ApplicationProvider.getApplicationContext();
+    return PendingIntent.getBroadcast(
+        context,
+        0,
+        new Intent(ACTION_USB_PERMISSION).setPackage(context.getPackageName()),
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+  }
+
+  private List<Intent> registerForPermissionResults() {
+    List<Intent> results = new ArrayList<>();
+    ApplicationProvider.getApplicationContext()
+        .registerReceiver(
+            new BroadcastReceiver() {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                results.add(intent);
+              }
+            },
+            new IntentFilter(ACTION_USB_PERMISSION));
+    return results;
   }
 
   @Test
