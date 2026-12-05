@@ -46,6 +46,24 @@ public class ShadowInsetsSource {
     return this;
   }
 
+  /**
+   * Sets or clears {@link InsetsSource#FLAG_SUPPRESS_SCRIM}, which a device's SystemUI sets on the
+   * navigation bar in gesture navigation, so the window draws no scrim behind it. Does nothing
+   * before U, which has no source flags.
+   */
+  @CanIgnoreReturnValue
+  ShadowInsetsSource setSuppressScrim(boolean suppressScrim) {
+    if (RuntimeEnvironment.getApiLevel() >= UPSIDE_DOWN_CAKE) {
+      int flags = realInsetsSource.getFlags();
+      InsetsSource unused =
+          realInsetsSource.setFlags(
+              suppressScrim
+                  ? flags | InsetsSource.FLAG_SUPPRESS_SCRIM
+                  : flags & ~InsetsSource.FLAG_SUPPRESS_SCRIM);
+    }
+    return this;
+  }
+
   @ForType(InsetsSource.class)
   interface InsetsSourceReflector {
     // Prior to U this method returned void
