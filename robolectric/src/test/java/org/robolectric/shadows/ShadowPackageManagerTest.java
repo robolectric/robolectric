@@ -41,6 +41,7 @@ import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
@@ -747,6 +748,22 @@ public class ShadowPackageManagerTest {
   }
 
   private static class ActivityWithConfigChanges extends Activity {}
+
+  private static class ActivityWithDisplayCategory extends Activity {}
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void getActivityInfo_requiredDisplayCategory_isReadFromTheManifest() throws Exception {
+    ActivityInfo withCategory =
+        packageManager.getActivityInfo(
+            new ComponentName(context, ActivityWithDisplayCategory.class), 0);
+    ActivityInfo withoutCategory =
+        packageManager.getActivityInfo(
+            new ComponentName(context, ActivityWithConfigChanges.class), 0);
+
+    assertThat(withCategory.requiredDisplayCategory).isEqualTo("automotive");
+    assertThat(withoutCategory.requiredDisplayCategory).isNull();
+  }
 
   @Test
   public void getActivityMetaData_configChanges() throws Exception {
