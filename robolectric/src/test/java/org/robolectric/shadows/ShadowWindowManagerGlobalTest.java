@@ -9,6 +9,7 @@ import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
 import static org.robolectric.Robolectric.buildActivity;
 import static org.robolectric.shadows.ShadowLooper.idleMainLooper;
+import static org.robolectric.shadows.SystemUi.GESTURAL_NAVIGATION;
 import static org.robolectric.shadows.SystemUi.STANDARD_STATUS_BAR;
 import static org.robolectric.shadows.SystemUi.THREE_BUTTON_NAVIGATION;
 import static org.robolectric.shadows.SystemUi.systemUiForDefaultDisplay;
@@ -160,6 +161,36 @@ public class ShadowWindowManagerGlobalTest {
     assertThat(controller.get().systemInsets)
         .isEqualTo(new Rect(0, statusBar.getSize(), 0, navBar.getSize()));
     assertThat(controller.get().windowInsets).isNotNull();
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void windowInsets_gestureNavigation_suppressesNavigationBarScrim() {
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, GESTURAL_NAVIGATION);
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+
+    controller.setup();
+    idleMainLooper();
+
+    assertThat(
+            controller.get().windowInsets.getSuppressScrimTypes()
+                & WindowInsets.Type.navigationBars())
+        .isNotEqualTo(0);
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void windowInsets_buttonNavigation_keepsNavigationBarScrim() {
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, THREE_BUTTON_NAVIGATION);
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+
+    controller.setup();
+    idleMainLooper();
+
+    assertThat(
+            controller.get().windowInsets.getSuppressScrimTypes()
+                & WindowInsets.Type.navigationBars())
+        .isEqualTo(0);
   }
 
   @Config(minSdk = R)
