@@ -101,8 +101,8 @@ public class ShadowActivityManager {
   }
 
   /**
-   * Lists the app's process once. There is an {@code ActivityManager} for every context, and each
-   * used to add the process again, so the list grew with every activity or service context.
+   * Adds the app's process unless it is already listed. There is an {@code ActivityManager} for
+   * every context, and the app's process is listed once however many there are.
    */
   private static void addProcessOnce(String processName) {
     synchronized (processes) {
