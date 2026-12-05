@@ -15,9 +15,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.robolectric.Shadows.shadowOf;
+import static org.robolectric.shadows.ShadowLooper.shadowMainLooper;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -1073,6 +1077,82 @@ public class ShadowAudioManagerTest {
         AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_UNMUTE, /* flags= */ 0);
 
     assertThat(audioManager.isStreamMute(AudioManager.STREAM_VOICE_CALL)).isFalse();
+  }
+
+  @Test
+  public void setStreamVolume_change_broadcastsVolumeChanged() {
+    shadowOf(audioManager).setStreamVolume(5);
+    List<Intent> broadcasts = registerForVolumeChanged();
+
+    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 8, /* flags= */ 0);
+    shadowMainLooper().idle();
+
+    assertThat(broadcasts).hasSize(1);
+    Intent intent = broadcasts.get(0);
+    assertThat(intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1))
+        .isEqualTo(AudioManager.STREAM_MUSIC);
+    assertThat(intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, -1)).isEqualTo(8);
+    assertThat(intent.getIntExtra(AudioManager.EXTRA_PREV_VOLUME_STREAM_VALUE, -1)).isEqualTo(5);
+  }
+
+  @Test
+  public void setStreamVolume_sameVolume_broadcastsNothing() {
+    shadowOf(audioManager).setStreamVolume(5);
+    List<Intent> broadcasts = registerForVolumeChanged();
+
+    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 5, /* flags= */ 0);
+    shadowMainLooper().idle();
+
+    assertThat(broadcasts).isEmpty();
+  }
+
+  @Test
+  public void adjustStreamVolume_raise_changesOnlyThatStream() {
+    shadowOf(audioManager).setStreamVolume(5);
+    List<Intent> broadcasts = registerForVolumeChanged();
+
+    audioManager.adjustStreamVolume(
+        AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, /* flags= */ 0);
+    shadowMainLooper().idle();
+
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(6);
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_RING)).isEqualTo(5);
+    assertThat(broadcasts).hasSize(1);
+  }
+
+  @Test
+  public void adjustVolume_raise_raisesTheMusicStream() {
+    shadowOf(audioManager).setStreamVolume(5);
+
+    audioManager.adjustVolume(AudioManager.ADJUST_RAISE, /* flags= */ 0);
+
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(6);
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_ALARM)).isEqualTo(5);
+  }
+
+  @Test
+  public void adjustSuggestedStreamVolume_lowersTheSuggestedStream() {
+    shadowOf(audioManager).setStreamVolume(5);
+
+    audioManager.adjustSuggestedStreamVolume(
+        AudioManager.ADJUST_LOWER, AudioManager.STREAM_RING, /* flags= */ 0);
+
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_RING)).isEqualTo(4);
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(5);
+  }
+
+  private List<Intent> registerForVolumeChanged() {
+    List<Intent> broadcasts = new ArrayList<>();
+    ApplicationProvider.getApplicationContext()
+        .registerReceiver(
+            new BroadcastReceiver() {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                broadcasts.add(intent);
+              }
+            },
+            new IntentFilter(AudioManager.VOLUME_CHANGED_ACTION));
+    return broadcasts;
   }
 
   @Test
