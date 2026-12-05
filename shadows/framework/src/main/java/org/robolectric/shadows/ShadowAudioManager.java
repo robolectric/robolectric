@@ -84,12 +84,16 @@ public class ShadowAudioManager {
   private int nextResponseValue = AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
   private AudioManager.OnAudioFocusChangeListener lastAbandonedAudioFocusListener;
   private android.media.AudioFocusRequest lastAbandonedAudioFocusRequest;
-  private final HashMap<Integer, AudioStream> streamStatus = new HashMap<>();
-  private List<AudioPlaybackConfiguration> activePlaybackConfigurations = Collections.emptyList();
-  private List<AudioRecordingConfiguration> activeRecordingConfigurations = ImmutableList.of();
-  private final HashSet<AudioManager.AudioRecordingCallback> audioRecordingCallbacks =
+  // Device-wide state lives in the system AudioService on a device, so it is static here and every
+  // AudioManager, such as an activity's and the application's, sees the same values.
+  private static final HashMap<Integer, AudioStream> streamStatus = new HashMap<>();
+  private static List<AudioPlaybackConfiguration> activePlaybackConfigurations =
+      Collections.emptyList();
+  private static List<AudioRecordingConfiguration> activeRecordingConfigurations =
+      ImmutableList.of();
+  private static final HashSet<AudioManager.AudioRecordingCallback> audioRecordingCallbacks =
       new HashSet<>();
-  private final HashSet<AudioManager.AudioPlaybackCallback> audioPlaybackCallbacks =
+  private static final HashSet<AudioManager.AudioPlaybackCallback> audioPlaybackCallbacks =
       new HashSet<>();
   private static final Set<AudioDeviceCallback> audioDeviceCallbacks = new CopyOnWriteArraySet<>();
   private static int ringerMode = AudioManager.RINGER_MODE_NORMAL;
@@ -102,18 +106,19 @@ public class ShadowAudioManager {
   private static boolean isMusicActive;
   private static boolean wiredHeadsetOn;
   private static boolean isBluetoothScoAvailableOffCall = false;
-  private final Map<String, String> parameters = new HashMap<>();
-  private final Map<Integer, Boolean> streamsMuteState = new HashMap<>();
-  private final Map<String, AudioPolicy> registeredAudioPolicies = new HashMap<>();
+  private static final Map<String, String> parameters = new HashMap<>();
+  private static final Map<Integer, Boolean> streamsMuteState = new HashMap<>();
+  private static final Map<String, AudioPolicy> registeredAudioPolicies = new HashMap<>();
   private final Map<AudioManager.OnCommunicationDeviceChangedListener, Executor>
       registeredCommunicationDeviceChangedListeners = new ConcurrentHashMap<>();
-  private int audioSessionIdCounter = 1;
-  private final Map<AudioAttributes, ImmutableList<Object>> devicesForAttributes = new HashMap<>();
+  private static int audioSessionIdCounter = 1;
+  private static final Map<AudioAttributes, ImmutableList<Object>> devicesForAttributes =
+      new HashMap<>();
   private static final CopyOnWriteArrayList<AudioDeviceInfo> outputDevicesWithDirectProfiles =
       new CopyOnWriteArrayList<>();
-  private ImmutableList<Object> defaultDevicesForAttributes = ImmutableList.of();
-  private final Map<AudioAttributes, ImmutableList<AudioDeviceInfo>> audioDevicesForAttributes =
-      new HashMap<>();
+  private static ImmutableList<Object> defaultDevicesForAttributes = ImmutableList.of();
+  private static final Map<AudioAttributes, ImmutableList<AudioDeviceInfo>>
+      audioDevicesForAttributes = new HashMap<>();
   private static final CopyOnWriteArrayList<AudioDeviceInfo> inputDevices =
       new CopyOnWriteArrayList<>();
   private static final CopyOnWriteArrayList<AudioDeviceInfo> outputDevices =
@@ -126,7 +131,12 @@ public class ShadowAudioManager {
   private static boolean isHotwordStreamSupportedForLookbackAudio = false;
   private static boolean isHotwordStreamSupportedWithoutLookbackAudio = false;
 
-  public ShadowAudioManager() {
+  static {
+    resetStreams();
+  }
+
+  private static void resetStreams() {
+    streamStatus.clear();
     for (int stream : ALL_STREAMS) {
       streamStatus.put(
           stream,
@@ -316,6 +326,18 @@ public class ShadowAudioManager {
     lockCommunicationDevice = false;
     isHotwordStreamSupportedForLookbackAudio = false;
     isHotwordStreamSupportedWithoutLookbackAudio = false;
+    resetStreams();
+    streamsMuteState.clear();
+    parameters.clear();
+    activePlaybackConfigurations = Collections.emptyList();
+    activeRecordingConfigurations = ImmutableList.of();
+    audioPlaybackCallbacks.clear();
+    audioRecordingCallbacks.clear();
+    registeredAudioPolicies.clear();
+    audioSessionIdCounter = 1;
+    devicesForAttributes.clear();
+    defaultDevicesForAttributes = ImmutableList.of();
+    audioDevicesForAttributes.clear();
   }
 
   private void dispatchModeChangedListeners(int newMode) {
@@ -994,11 +1016,12 @@ public class ShadowAudioManager {
   public void setActiveRecordingConfigurations(
       List<AudioRecordingConfiguration> activeRecordingConfigurations,
       boolean notifyCallbackListeners) {
-    this.activeRecordingConfigurations = new ArrayList<>(activeRecordingConfigurations);
+    ShadowAudioManager.activeRecordingConfigurations =
+        new ArrayList<>(activeRecordingConfigurations);
 
     if (notifyCallbackListeners) {
       for (AudioManager.AudioRecordingCallback callback : audioRecordingCallbacks) {
-        callback.onRecordingConfigChanged(this.activeRecordingConfigurations);
+        callback.onRecordingConfigChanged(ShadowAudioManager.activeRecordingConfigurations);
       }
     }
   }
@@ -1057,9 +1080,7 @@ public class ShadowAudioManager {
     audioPolicy.setRegistration(null);
   }
 
-  /**
-   * Returns true if at least one audio policy is registered with this manager, and false otherwise.
-   */
+  /** Returns true if at least one audio policy is registered, and false otherwise. */
   public boolean isAnyAudioPolicyRegistered() {
     return !registeredAudioPolicies.isEmpty();
   }

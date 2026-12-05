@@ -1682,6 +1682,81 @@ public class ShadowAudioManagerTest {
   }
 
   @Test
+  @Config(minSdk = O)
+  public void audioManager_activityContextEnabled_streamVolumeAndMuteAreShared() {
+    setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
+    AudioManager applicationAudioManager = appContext.getSystemService(AudioManager.class);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    AudioManager activityAudioManager = activity.getSystemService(AudioManager.class);
+
+    applicationAudioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 7, /* flags= */ 0);
+    activityAudioManager.adjustStreamVolume(
+        AudioManager.STREAM_ALARM, AudioManager.ADJUST_MUTE, /* flags= */ 0);
+
+    assertThat(activityAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(7);
+    assertThat(activityAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+        .isEqualTo(applicationAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+    assertThat(applicationAudioManager.isStreamMute(AudioManager.STREAM_ALARM)).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void audioManager_activityContextEnabled_parametersAreShared() {
+    setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
+    AudioManager applicationAudioManager = appContext.getSystemService(AudioManager.class);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    AudioManager activityAudioManager = activity.getSystemService(AudioManager.class);
+
+    activityAudioManager.setParameters("key=value;");
+
+    assertThat(shadowOf(applicationAudioManager).getParameter("key")).isEqualTo("value");
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void audioManager_activityContextEnabled_playbackConfigurationsAndCallbacksAreShared() {
+    setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
+    AudioManager applicationAudioManager = appContext.getSystemService(AudioManager.class);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    AudioManager activityAudioManager = activity.getSystemService(AudioManager.class);
+    AudioManager.AudioPlaybackCallback callback = mock(AudioManager.AudioPlaybackCallback.class);
+    activityAudioManager.registerAudioPlaybackCallback(callback, /* handler= */ null);
+
+    shadowOf(applicationAudioManager)
+        .setActivePlaybackConfigurationsFor(
+            ImmutableList.of(new AudioAttributes.Builder().build()),
+            /* notifyCallbackListeners= */ true);
+
+    assertThat(activityAudioManager.getActivePlaybackConfigurations()).hasSize(1);
+    verify(callback).onPlaybackConfigChanged(any());
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void audioManager_activityContextEnabled_audioSessionIdsAreDistinct() {
+    setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
+    AudioManager applicationAudioManager = appContext.getSystemService(AudioManager.class);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    AudioManager activityAudioManager = activity.getSystemService(AudioManager.class);
+
+    assertThat(applicationAudioManager.generateAudioSessionId())
+        .isNotEqualTo(activityAudioManager.generateAudioSessionId());
+  }
+
+  @Test
+  public void reset_restoresDefaultStreamVolumes() {
+    int defaultVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, defaultVolume + 1, /* flags= */ 0);
+    audioManager.adjustStreamVolume(
+        AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, /* flags= */ 0);
+
+    ShadowAudioManager.reset();
+
+    assertThat(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).isEqualTo(defaultVolume);
+    assertThat(audioManager.isStreamMute(AudioManager.STREAM_MUSIC)).isFalse();
+  }
+
+  @Test
   @Config(minSdk = S)
   public void audioManager_activityContextEnabled_devicesSharedAcrossInstances() throws Exception {
     setSystemPropertyRule.set("robolectric.createActivityContexts", "true");
