@@ -8,6 +8,7 @@ import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.system.StructStat;
 import android.util.Log;
+import com.google.common.collect.ImmutableMap;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -24,6 +25,81 @@ import org.robolectric.annotation.Implements;
 
 @Implements(value = Linux.class, minSdk = Build.VERSION_CODES.O, isInAndroidSdk = false)
 public class ShadowLinux {
+
+  /**
+   * Returns the message for {@code errno}, as bionic's {@code strerror} does; the native call is
+   * not available on the JVM and returned null, so error messages built from an errno read "null".
+   */
+  @Implementation
+  protected String strerror(int errno) {
+    String name = OsConstants.errnoName(errno);
+    String message = name == null ? null : ERRNO_MESSAGES.get(name);
+    return message != null ? message : "Unknown error " + errno;
+  }
+
+  /** Bionic's messages, keyed by errno name, as errno values differ between platforms. */
+  private static final ImmutableMap<String, String> ERRNO_MESSAGES =
+      ImmutableMap.<String, String>builder()
+          .put("EPERM", "Operation not permitted")
+          .put("ENOENT", "No such file or directory")
+          .put("ESRCH", "No such process")
+          .put("EINTR", "Interrupted system call")
+          .put("EIO", "I/O error")
+          .put("ENXIO", "No such device or address")
+          .put("E2BIG", "Argument list too long")
+          .put("ENOEXEC", "Exec format error")
+          .put("EBADF", "Bad file descriptor")
+          .put("ECHILD", "No child processes")
+          .put("EAGAIN", "Try again")
+          .put("ENOMEM", "Out of memory")
+          .put("EACCES", "Permission denied")
+          .put("EFAULT", "Bad address")
+          .put("EBUSY", "Device or resource busy")
+          .put("EEXIST", "File exists")
+          .put("EXDEV", "Cross-device link")
+          .put("ENODEV", "No such device")
+          .put("ENOTDIR", "Not a directory")
+          .put("EISDIR", "Is a directory")
+          .put("EINVAL", "Invalid argument")
+          .put("ENFILE", "File table overflow")
+          .put("EMFILE", "Too many open files")
+          .put("ENOTTY", "Not a typewriter")
+          .put("ETXTBSY", "Text file busy")
+          .put("EFBIG", "File too large")
+          .put("ENOSPC", "No space left on device")
+          .put("ESPIPE", "Illegal seek")
+          .put("EROFS", "Read-only file system")
+          .put("EMLINK", "Too many links")
+          .put("EPIPE", "Broken pipe")
+          .put("EDOM", "Math argument out of domain of func")
+          .put("ERANGE", "Math result not representable")
+          .put("EDEADLK", "Resource deadlock would occur")
+          .put("ENAMETOOLONG", "File name too long")
+          .put("ENOLCK", "No record locks available")
+          .put("ENOSYS", "Function not implemented")
+          .put("ENOTEMPTY", "Directory not empty")
+          .put("ELOOP", "Too many symbolic links encountered")
+          .put("ENOTSOCK", "Socket operation on non-socket")
+          .put("EADDRINUSE", "Address already in use")
+          .put("EADDRNOTAVAIL", "Cannot assign requested address")
+          .put("ENETDOWN", "Network is down")
+          .put("ENETUNREACH", "Network is unreachable")
+          .put("ECONNABORTED", "Software caused connection abort")
+          .put("ECONNRESET", "Connection reset by peer")
+          .put("ENOBUFS", "No buffer space available")
+          .put("EISCONN", "Transport endpoint is already connected")
+          .put("ENOTCONN", "Transport endpoint is not connected")
+          .put("ETIMEDOUT", "Connection timed out")
+          .put("ECONNREFUSED", "Connection refused")
+          .put("EHOSTUNREACH", "No route to host")
+          .put("EALREADY", "Operation already in progress")
+          .put("EINPROGRESS", "Operation now in progress")
+          .put("EOPNOTSUPP", "Operation not supported on transport endpoint")
+          .put("EAFNOSUPPORT", "Address family not supported by protocol")
+          .put("EPROTONOSUPPORT", "Protocol not supported")
+          .put("EDQUOT", "Quota exceeded")
+          .put("ENOTSUP", "Operation not supported on transport endpoint")
+          .buildKeepingLast();
 
   @Implementation
   public void mkdir(String path, int mode) throws ErrnoException {
