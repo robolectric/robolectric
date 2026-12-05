@@ -1,16 +1,22 @@
 package org.robolectric.shadows;
 
+import static org.robolectric.res.AttributeResource.ANDROID_NS;
+
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageParser;
 import android.content.pm.PackageParser.Callback;
 import android.content.pm.PackageParser.Package;
+import android.content.res.AssetManager;
+import android.content.res.XmlResourceParser;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import java.io.File;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implements;
@@ -20,6 +26,7 @@ import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 import org.robolectric.util.reflector.WithType;
+import org.xmlpull.v1.XmlPullParser;
 
 @Implements(value = PackageParser.class, isInAndroidSdk = false)
 @SuppressWarnings("NewApi")
@@ -63,10 +70,68 @@ public class ShadowPackageParser {
         }
       }
 
+      if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        applyRequiredDisplayCategories(thePackage, apkFile);
+      }
       return thePackage;
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
+  }
+
+  /**
+   * Sets {@link android.content.pm.ActivityInfo#requiredDisplayCategory} (U+) from the manifest.
+   * The legacy {@link PackageParser} predates the attribute and skips it, so every activity's
+   * category was null; a device parses it with {@code ParsingPackageUtils}. A manifest that cannot
+   * be read leaves the categories unset.
+   */
+  private static void applyRequiredDisplayCategories(Package thePackage, Path apkFile) {
+    if (thePackage.activities == null || thePackage.activities.isEmpty()) {
+      return;
+    }
+    Map<String, String> categories = new HashMap<>();
+    AssetManager assets = new AssetManager();
+    try {
+      int cookie = assets.addAssetPath(apkFile.toString());
+      if (cookie == 0) {
+        return;
+      }
+      try (XmlResourceParser parser =
+          assets.openXmlResourceParser(cookie, PackageParser.ANDROID_MANIFEST_FILENAME)) {
+        int type;
+        while ((type = parser.next()) != XmlPullParser.END_DOCUMENT) {
+          if (type != XmlPullParser.START_TAG
+              || !("activity".equals(parser.getName())
+                  || "activity-alias".equals(parser.getName()))) {
+            continue;
+          }
+          String category = parser.getAttributeValue(ANDROID_NS, "requiredDisplayCategory");
+          String name = parser.getAttributeValue(ANDROID_NS, "name");
+          if (category != null && name != null) {
+            categories.put(className(thePackage.packageName, name), category);
+          }
+        }
+      }
+    } catch (Exception e) {
+      Log.w("PackageParser", "Couldn't read requiredDisplayCategory from " + apkFile, e);
+      return;
+    } finally {
+      assets.close();
+    }
+    for (PackageParser.Activity activity : thePackage.activities) {
+      String category = categories.get(activity.info.name);
+      if (category != null) {
+        activity.info.requiredDisplayCategory = category;
+      }
+    }
+  }
+
+  /** A manifest class name as the parser expands it: relative names are under the package. */
+  private static String className(String packageName, String name) {
+    if (name.startsWith(".")) {
+      return packageName + name;
+    }
+    return name.indexOf('.') < 0 ? packageName + "." + name : name;
   }
 
   /** Prevents ClassNotFoundError for Callback on pre-26. */
