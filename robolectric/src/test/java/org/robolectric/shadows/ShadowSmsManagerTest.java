@@ -13,6 +13,7 @@ import android.telephony.SmsManager;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.android.collect.Lists;
+import java.util.ArrayList;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.annotation.Config;
@@ -29,6 +30,21 @@ public class ShadowSmsManagerTest {
   private final String destAddress = "destinationAddress";
   private final Uri mmsContentUri = Uri.parse("content://mms/123");
   private final String mmsLocationUrl = "https://somewherefancy.com/myMms";
+
+  @Test
+  public void divideMessage_shortMessage_isOnePart() {
+    assertThat(smsManager.divideMessage("hello")).containsExactly("hello");
+  }
+
+  @Test
+  public void divideMessage_longMessage_isSplitIntoParts() {
+    String message = "0123456789".repeat(40);
+
+    ArrayList<String> parts = smsManager.divideMessage(message);
+
+    assertThat(parts.size()).isGreaterThan(1);
+    assertThat(String.join("", parts)).isEqualTo(message);
+  }
 
   @Test
   @Config(minSdk = Config.OLDEST_SDK)
