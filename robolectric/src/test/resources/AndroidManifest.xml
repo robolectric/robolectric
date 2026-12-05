@@ -87,6 +87,8 @@
       <property android:name="org.robolectric.componentProperty" android:value="componentValue"/>
     </activity>
 
+    <activity android:name="org.robolectric.shadows.ShadowPackageManagerTest$ActivityWithDisplayCategory"
+        android:requiredDisplayCategory="automotive"/>
     <activity android:name="org.robolectric.shadows.ShadowPackageManagerTest$ActivityWithConfigChanges"
               android:configChanges="screenLayout|orientation"/>
 

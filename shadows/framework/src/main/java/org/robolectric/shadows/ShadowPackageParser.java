@@ -11,6 +11,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implements;
@@ -44,7 +45,8 @@ public class ShadowPackageParser {
       if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.Q) {
         QHelper.setCallback(packageParser);
       }
-      Package thePackage = packageParser.parsePackage(apkFile.toFile(), 0);
+      File file = apkFile.toFile();
+      Package thePackage = packageParser.parsePackage(file, 0);
 
       if (thePackage == null) {
         List<LogItem> logItems = ShadowLog.getLogsForTag("PackageParser");
@@ -63,6 +65,18 @@ public class ShadowPackageParser {
         }
       }
 
+      if (RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+          && thePackage.activities != null
+          && !thePackage.activities.isEmpty()) {
+        // The legacy parser predates android:requiredDisplayCategory and skips it.
+        Map<String, String> categories = ParsedManifest.forApk(file).requiredDisplayCategories;
+        for (PackageParser.Activity activity : thePackage.activities) {
+          String category = categories.get(activity.info.name);
+          if (category != null) {
+            activity.info.requiredDisplayCategory = category;
+          }
+        }
+      }
       return thePackage;
     } catch (Exception e) {
       throw new RuntimeException(e);
