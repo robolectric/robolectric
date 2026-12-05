@@ -128,11 +128,17 @@ public class ShadowContentResolver {
         return false;
       }
 
-      String uriPath = uri.getPath();
-      String testPath = test.getPath();
+      // As the content service's observer tree: a change to a URI reaches observers on it and on
+      // every URI below it, and observers above it only if they asked for descendants. Paths are
+      // compared by segment, so an observer on /event does not hear about /events.
+      List<String> observed = uri.getPathSegments();
+      List<String> changed = test.getPathSegments();
+      return startsWith(observed, changed)
+          || (notifyForDescendants && startsWith(changed, observed));
+    }
 
-      return Objects.equals(uriPath, testPath)
-          || (notifyForDescendants && testPath != null && testPath.startsWith(uriPath));
+    private static boolean startsWith(List<String> path, List<String> prefix) {
+      return path.size() >= prefix.size() && path.subList(0, prefix.size()).equals(prefix);
     }
   }
 

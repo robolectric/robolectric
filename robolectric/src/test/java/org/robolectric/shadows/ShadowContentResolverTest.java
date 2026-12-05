@@ -1157,15 +1157,40 @@ public class ShadowContentResolverTest {
     assertThat(co1.changed).isTrue();
     assertThat(co2.changed).isTrue();
 
+    // As on a device, a change to a URI also reaches observers on the URIs below it.
     co1.changed = co2.changed = false;
     contentResolver.notifyChange(FAKE_URI, null);
     assertThat(co1.changed).isTrue();
-    assertThat(co2.changed).isFalse();
+    assertThat(co2.changed).isTrue();
 
     co1.changed = co2.changed = false;
     contentResolver.notifyChange(childUri.buildUpon().appendPath("extra").build(), null);
     assertThat(co1.changed).isTrue();
     assertThat(co2.changed).isFalse();
+  }
+
+  @Test
+  public void notifyChange_onRoot_reachesObserversOnItsTables() {
+    Uri root = Uri.parse("content://com.example.calendar");
+    TestContentObserver events = new TestContentObserver(null);
+    contentResolver.registerContentObserver(
+        root.buildUpon().appendPath("events").build(), false, events);
+
+    contentResolver.notifyChange(root, null);
+
+    assertThat(events.changed).isTrue();
+  }
+
+  @Test
+  public void notifyChange_comparesWholePathSegments() {
+    Uri base = Uri.parse("content://com.example.calendar");
+    TestContentObserver event = new TestContentObserver(null);
+    contentResolver.registerContentObserver(
+        base.buildUpon().appendPath("event").build(), true, event);
+
+    contentResolver.notifyChange(base.buildUpon().appendPath("events2").build(), null);
+
+    assertThat(event.changed).isFalse();
   }
 
   @Test
