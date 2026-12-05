@@ -10,6 +10,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.ReflectorObject;
+import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.ForType;
 
 /** Shadow of {@link InsetsSource}. */
@@ -42,6 +43,21 @@ public class ShadowInsetsSource {
       realInsetsSource.setFrame(frame);
     } else {
       insetsSourceReflector.setFrame(frame);
+    }
+    return this;
+  }
+
+  /**
+   * Sets or clears {@link InsetsSource#FLAG_SUPPRESS_SCRIM}, which a device's window manager sets
+   * on the navigation bar in gesture navigation, so the window draws no scrim behind it. Does
+   * nothing before U, which has no source flags.
+   */
+  @CanIgnoreReturnValue
+  ShadowInsetsSource setSuppressScrim(boolean suppressScrim) {
+    if (RuntimeEnvironment.getApiLevel() >= UPSIDE_DOWN_CAKE) {
+      int flag = ReflectionHelpers.getStaticField(InsetsSource.class, "FLAG_SUPPRESS_SCRIM");
+      int flags = realInsetsSource.getFlags();
+      InsetsSource unused = realInsetsSource.setFlags(suppressScrim ? flags | flag : flags & ~flag);
     }
     return this;
   }

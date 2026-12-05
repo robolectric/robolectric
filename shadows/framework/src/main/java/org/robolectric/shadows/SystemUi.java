@@ -218,7 +218,8 @@ final class SystemUi {
     for (SystemBar bar : systemsBars) {
       Shadow.<ShadowInsetsSource>extract(outShadowInsetsState.getOrCreateSource(bar.getId()))
           .setFrame(bar.inFrame(info.displayFrame, info.frame))
-          .setVisible(bar.isVisible());
+          .setVisible(bar.isVisible())
+          .setSuppressScrim(bar.suppressesScrim());
     }
   }
 
@@ -279,6 +280,14 @@ final class SystemUi {
     SystemBar() {}
 
     abstract int getId();
+
+    /**
+     * Whether the window manager tells windows to draw no scrim behind this bar, as a device does
+     * for its navigation bar in gesture navigation ({@code config_navBarNeedsScrim} false).
+     */
+    boolean suppressesScrim() {
+      return false;
+    }
 
     /** Returns which side of the screen this bar is attached to. */
     public abstract Side getSide();
@@ -436,6 +445,11 @@ final class SystemUi {
     @Override
     int getId() {
       return ShadowInsetsState.NAVIGATION_BARS;
+    }
+
+    @Override
+    boolean suppressesScrim() {
+      return getBehavior() instanceof GesturalNavigationBarBehavior;
     }
 
     NavigationBarBehavior getBehavior() {
