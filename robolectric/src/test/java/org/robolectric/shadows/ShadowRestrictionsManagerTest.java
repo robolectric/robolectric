@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.RestrictionEntry;
 import android.content.RestrictionsManager;
 import android.os.Bundle;
+import android.os.UserManager;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.Iterables;
@@ -37,7 +38,7 @@ public final class ShadowRestrictionsManagerTest {
 
   @Test
   public void getApplicationRestrictions() {
-    assertThat(restrictionsManager.getApplicationRestrictions()).isNull();
+    assertThat(restrictionsManager.getApplicationRestrictions().isEmpty()).isTrue();
 
     Bundle bundle = new Bundle();
     bundle.putCharSequence("test_key", "test_value");
@@ -46,6 +47,46 @@ public final class ShadowRestrictionsManagerTest {
     assertThat(
             restrictionsManager.getApplicationRestrictions().getCharSequence("test_key").toString())
         .isEqualTo("test_value");
+  }
+
+  @Test
+  public void getApplicationRestrictions_byDefault_isAnEmptyBundle() {
+    Bundle restrictions = restrictionsManager.getApplicationRestrictions();
+
+    assertThat(restrictions).isNotNull();
+    assertThat(restrictions.isEmpty()).isTrue();
+  }
+
+  @Test
+  public void getApplicationRestrictions_afterSettingNull_isAnEmptyBundle() {
+    shadowOf(restrictionsManager).setApplicationRestrictions(null);
+
+    assertThat(restrictionsManager.getApplicationRestrictions().isEmpty()).isTrue();
+  }
+
+  @Test
+  public void getApplicationRestrictions_setThroughUserManager_areReturned() {
+    Bundle bundle = new Bundle();
+    bundle.putString("server_url", "https://example.com");
+    UserManager userManager = context.getSystemService(UserManager.class);
+    shadowOf(userManager).setApplicationRestrictions(context.getPackageName(), bundle);
+
+    assertThat(restrictionsManager.getApplicationRestrictions().getString("server_url"))
+        .isEqualTo("https://example.com");
+  }
+
+  @Test
+  public void getApplicationRestrictions_setOnRestrictionsManager_takePrecedence() {
+    Bundle userManagerBundle = new Bundle();
+    userManagerBundle.putString("server_url", "https://user-manager.example.com");
+    shadowOf(context.getSystemService(UserManager.class))
+        .setApplicationRestrictions(context.getPackageName(), userManagerBundle);
+    Bundle bundle = new Bundle();
+    bundle.putString("server_url", "https://restrictions-manager.example.com");
+    shadowOf(restrictionsManager).setApplicationRestrictions(bundle);
+
+    assertThat(restrictionsManager.getApplicationRestrictions().getString("server_url"))
+        .isEqualTo("https://restrictions-manager.example.com");
   }
 
   @Test
