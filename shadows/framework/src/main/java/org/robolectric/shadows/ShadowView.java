@@ -155,6 +155,9 @@ public class ShadowView {
       RuntimeException exception = new CalledFromWrongThreadException(message);
       exception = (RuntimeException) RobolectricInternals.cleanStackTrace(exception);
       StackTraceElement[] trace = exception.getStackTrace();
+      if (isExemptedFrameworkBackgroundCall(trace)) {
+        return;
+      }
       StringBuilder dedupeKey = new StringBuilder();
 
       for (int i = trace.length - 1; i >= 0; i--) {
@@ -305,6 +308,19 @@ public class ShadowView {
       }
       cause = cause.getCause();
     }
+  }
+
+  private static boolean isExemptedFrameworkBackgroundCall(StackTraceElement[] trace) {
+    for (StackTraceElement element : trace) {
+      // TextView.updateTextServicesLocaleAsync() fetches the spell-checker locale on AsyncTask
+      // without touching ViewRootImpl; on API 30+ it also calls getTextServicesManagerForUser(),
+      // getServiceManagerForUser(), and View.getContext() on that background thread.
+      if (element.getClassName().equals("android.widget.TextView")
+          && element.getMethodName().equals("updateTextServicesLocaleLocked")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isViewOrShadowView(String className) {

@@ -2,16 +2,26 @@ package org.robolectric.shadows;
 
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.fail;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.os.AsyncTask;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.TextView;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Ignore;
@@ -30,6 +40,7 @@ import org.robolectric.pluginapi.UsesSdk;
 import org.robolectric.pluginapi.config.ConfigurationStrategy.Configuration;
 import org.robolectric.util.TestUtil;
 import org.robolectric.util.inject.Injector;
+import org.robolectric.util.reflector.ForType;
 
 /**
  * Unit tests for ShadowView's thread enforcement. This uses {@link SingleSdkRobolectricTestRunner}
@@ -212,5 +223,46 @@ public class ShadowViewThreadTest {
       assertThat(errors.get(0).getClass().getName())
           .isEqualTo("android.view.ViewRootImpl$CalledFromWrongThreadException");
     }
+
+    @Test
+    // AsyncTask.execute is deprecated, used here because TextView.updateTextServicesLocaleAsync
+    // dispatches via AsyncTask.
+    @SuppressWarnings("deprecation")
+    public void testTextView_updateTextServicesLocaleAsync_noThreadError() throws Exception {
+      Activity activity = Robolectric.setupActivity(Activity.class);
+      AtomicReference<EditText> editTextRef = new AtomicReference<>();
+      AtomicBoolean backgroundCheckTriggered = new AtomicBoolean(false);
+      ContextWrapper contextWrapper =
+          new ContextWrapper(activity) {
+            @Override
+            public Object getSystemService(String name) {
+              if (Objects.equals(name, Context.TEXT_SERVICES_MANAGER_SERVICE)
+                  && editTextRef.get() != null) {
+                backgroundCheckTriggered.set(true);
+                // Invoke checkThread directly so this exercises the exemption even when
+                // preinstrumented jars skip unshadowed TextView/View methods.
+                ShadowView.checkThread(editTextRef.get());
+              }
+              return super.getSystemService(name);
+            }
+          };
+      EditText editText = new EditText(contextWrapper);
+      editTextRef.set(editText);
+      activity.setContentView(editText);
+
+      reflector(TextViewReflector.class, editText).getSpellCheckerLocale();
+      CountDownLatch done = new CountDownLatch(1);
+      AsyncTask.execute(done::countDown);
+      boolean completed = done.await(5, TimeUnit.SECONDS);
+
+      assertThat(completed).isTrue();
+      assertThat(backgroundCheckTriggered.get()).isTrue();
+      assertThat(ShadowView.getAndClear()).isEmpty();
+    }
+  }
+
+  @ForType(TextView.class)
+  interface TextViewReflector {
+    Locale getSpellCheckerLocale();
   }
 }
