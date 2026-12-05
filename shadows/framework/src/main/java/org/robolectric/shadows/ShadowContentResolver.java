@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -47,6 +48,7 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -186,7 +188,7 @@ public class ShadowContentResolver {
     String scheme = uri.getScheme();
     if (SCHEME_ANDROID_RESOURCE.equals(scheme)
         || SCHEME_FILE.equals(scheme)
-        || (SCHEME_CONTENT.equals(scheme) && getProvider(uri, getContext()) != null)) {
+        || (SCHEME_CONTENT.equals(scheme) && providerFor(uri) != null)) {
       return reflector(ContentResolverReflector.class, realContentResolver).openInputStream(uri);
     }
     return new UnregisteredInputStream(uri);
@@ -244,7 +246,7 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected Uri insert(Uri url, ContentValues values) {
-    ContentProvider provider = getProvider(url, getContext());
+    ContentProvider provider = providerFor(url);
     ContentValues valuesCopy = (values == null) ? null : new ContentValues(values);
     InsertStatement insertStatement = new InsertStatement(url, provider, valuesCopy);
     statements.add(insertStatement);
@@ -261,6 +263,58 @@ public class ShadowContentResolver {
     return reflector(ContentResolverReflector.class, realContentResolver).getContext();
   }
 
+  private ContentProvider providerFor(Uri uri) {
+    if (uri == null || !SCHEME_CONTENT.equals(uri.getScheme())) {
+      return null;
+    }
+    return providerFor(uri.getAuthority());
+  }
+
+  /**
+   * The provider for {@code authority}. On a device a {@link ContentResolver} finds providers
+   * through its own {@code acquireProvider(Context, String)}, which a resolver of the test's own,
+   * such as {@code android.test.mock.MockContentResolver}, overrides to answer from the providers
+   * added to it. Such a resolver is asked first here too; the process-wide registry answers for the
+   * app's resolver, and for authorities the test's resolver does not know.
+   */
+  private ContentProvider providerFor(String authority) {
+    if (authority != null && !isApplicationContentResolver()) {
+      ContentProvider own = acquireOwnProvider(authority);
+      if (own != null) {
+        return own;
+      }
+    }
+    return getProvider(authority, getContext());
+  }
+
+  private boolean isApplicationContentResolver() {
+    return realContentResolver.getClass().getName().equals(APPLICATION_CONTENT_RESOLVER);
+  }
+
+  /** The resolver every {@code Context} of the app returns, backed by the provider registry. */
+  private static final String APPLICATION_CONTENT_RESOLVER =
+      "android.app.ContextImpl$ApplicationContentResolver";
+
+  @Nullable
+  private ContentProvider acquireOwnProvider(String authority) {
+    for (Class<?> c = realContentResolver.getClass();
+        c != null && c != ContentResolver.class;
+        c = c.getSuperclass()) {
+      try {
+        Method acquire = c.getDeclaredMethod("acquireProvider", Context.class, String.class);
+        acquire.setAccessible(true);
+        IContentProvider provider =
+            (IContentProvider) acquire.invoke(realContentResolver, getContext(), authority);
+        return provider == null ? null : ContentProvider.coerceToLocalContentProvider(provider);
+      } catch (NoSuchMethodException e) {
+        // Declared further up.
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+    return null;
+  }
+
   /**
    * If a {@link ContentProvider} is registered for the given {@link Uri}, its {@link
    * ContentProvider#update(Uri, ContentValues, String, String[])} method will be invoked.
@@ -273,7 +327,7 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int update(Uri uri, ContentValues values, String where, String[] selectionArgs) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     ContentValues valuesCopy = (values == null) ? null : new ContentValues(values);
     UpdateStatement updateStatement =
         new UpdateStatement(uri, provider, valuesCopy, where, selectionArgs);
@@ -288,9 +342,9 @@ public class ShadowContentResolver {
   }
 
   @Implementation(minSdk = O)
-  protected final Cursor query(
+  protected Cursor query(
       Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider != null) {
       return provider.query(uri, projection, queryArgs, cancellationSignal);
     } else {
@@ -301,7 +355,7 @@ public class ShadowContentResolver {
   @Implementation
   protected Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider != null) {
       return provider.query(uri, projection, selection, selectionArgs, sortOrder);
     } else {
@@ -317,7 +371,7 @@ public class ShadowContentResolver {
       String[] selectionArgs,
       String sortOrder,
       CancellationSignal cancellationSignal) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider != null) {
       return provider.query(
           uri, projection, selection, selectionArgs, sortOrder, cancellationSignal);
@@ -328,7 +382,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected String getType(Uri uri) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider != null) {
       return provider.getType(uri);
     } else {
@@ -338,7 +392,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected Bundle call(Uri uri, String method, String arg, Bundle extras) {
-    ContentProvider cp = getProvider(uri, getContext());
+    ContentProvider cp = providerFor(uri);
     if (cp != null) {
       return cp.call(method, arg, extras);
     } else {
@@ -348,7 +402,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireContentProviderClient(String name) {
-    ContentProvider provider = getProvider(name, getContext());
+    ContentProvider provider = providerFor(name);
     if (provider == null) {
       return null;
     }
@@ -357,7 +411,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireContentProviderClient(Uri uri) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider == null) {
       return null;
     }
@@ -366,7 +420,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireUnstableContentProviderClient(String name) {
-    ContentProvider provider = getProvider(name, getContext());
+    ContentProvider provider = providerFor(name);
     if (provider == null) {
       return null;
     }
@@ -375,7 +429,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireUnstableContentProviderClient(Uri uri) {
-    ContentProvider provider = getProvider(uri, getContext());
+    ContentProvider provider = providerFor(uri);
     if (provider == null) {
       return null;
     }
@@ -406,7 +460,7 @@ public class ShadowContentResolver {
 
   @Implementation
   protected IContentProvider acquireUnstableProvider(String name) {
-    ContentProvider cp = getProvider(name, getContext());
+    ContentProvider cp = providerFor(name);
     if (cp != null) {
       return cp.getIContentProvider();
     }
@@ -414,8 +468,8 @@ public class ShadowContentResolver {
   }
 
   @Implementation
-  protected final IContentProvider acquireUnstableProvider(Uri uri) {
-    ContentProvider cp = getProvider(uri, getContext());
+  protected IContentProvider acquireUnstableProvider(Uri uri) {
+    ContentProvider cp = providerFor(uri);
     if (cp != null) {
       return cp.getIContentProvider();
     }
@@ -434,7 +488,7 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int delete(Uri url, String where, String[] selectionArgs) {
-    ContentProvider provider = getProvider(url, getContext());
+    ContentProvider provider = providerFor(url);
 
     DeleteStatement deleteStatement = new DeleteStatement(url, provider, where, selectionArgs);
     statements.add(deleteStatement);
@@ -459,7 +513,7 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int bulkInsert(Uri url, ContentValues[] values) {
-    ContentProvider provider = getProvider(url, getContext());
+    ContentProvider provider = providerFor(url);
 
     InsertStatement insertStatement = new InsertStatement(url, provider, values);
     statements.add(insertStatement);
@@ -511,7 +565,7 @@ public class ShadowContentResolver {
   protected @Nonnull ContentProviderResult[] applyBatch(
       String authority, ArrayList<ContentProviderOperation> operations)
       throws OperationApplicationException {
-    ContentProvider provider = getProvider(authority, getContext());
+    ContentProvider provider = providerFor(authority);
     if (provider != null) {
       return provider.applyBatch(operations);
     } else {
