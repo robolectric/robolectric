@@ -13,8 +13,10 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.ActivityThread;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.LoadedApk;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +41,7 @@ import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowContextThemeWrapper;
 import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.shadows.ShadowViewRootImpl;
+import org.robolectric.util.Logger;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 import org.robolectric.util.reflector.Accessor;
@@ -560,8 +563,7 @@ public class ActivityController<T extends Activity>
       final boolean wasResumed = currentState == LifecycleState.RESUMED;
       final boolean wasVisible = this.activityReflector.getWindowAdded();
       final Bundle recreatedActivityOptions = getRecreatedActivityOptions();
-      @SuppressWarnings("unchecked")
-      final T recreatedActivity = (T) ReflectionHelpers.callConstructor(component.getClass());
+      final T recreatedActivity = newActivityInstance();
       final org.robolectric.shadows.ActivityReflector activityReflector =
           reflector(org.robolectric.shadows.ActivityReflector.class, recreatedActivity);
 
@@ -787,7 +789,7 @@ public class ActivityController<T extends Activity>
     Bundle recreatedActivityOptions = getRecreatedActivityOptions();
     destroy();
 
-    component = (T) ReflectionHelpers.callConstructor(component.getClass());
+    component = newActivityInstance();
     activityReflector = reflector(org.robolectric.shadows.ActivityReflector.class, component);
     attached = false;
     attach(recreatedActivityOptions, lastNonConfigurationInstances, overrideConfig);
@@ -869,6 +871,38 @@ public class ActivityController<T extends Activity>
 
   /** Returns options that launch a recreated activity on its display, if it is on another one. */
   @Nullable
+  /**
+   * A new instance of the activity's class for a recreation, made through the app's {@link
+   * AppComponentFactory} as {@code ActivityThread} makes one, so an activity with constructor
+   * arguments survives a configuration change.
+   */
+  @SuppressWarnings({"unchecked", "NewApi"})
+  private T newActivityInstance() {
+    Class<? extends Activity> activityClass = component.getClass();
+    if (RuntimeEnvironment.getApiLevel() >= P) {
+      ActivityThread activityThread = (ActivityThread) RuntimeEnvironment.getActivityThread();
+      Application application = activityThread.getApplication();
+      if (application != null && application.getApplicationInfo().appComponentFactory != null) {
+        LoadedApk loadedApk =
+            activityThread.getPackageInfo(
+                application.getApplicationInfo(), null, Context.CONTEXT_INCLUDE_CODE);
+        try {
+          Activity instance =
+              loadedApk
+                  .getAppFactory()
+                  .instantiateActivity(
+                      loadedApk.getClassLoader(), activityClass.getName(), component.getIntent());
+          if (activityClass.isInstance(instance)) {
+            return (T) instance;
+          }
+        } catch (ReflectiveOperationException e) {
+          Logger.debug("Failed to instantiate Activity using AppComponentFactory", e);
+        }
+      }
+    }
+    return (T) ReflectionHelpers.callConstructor(activityClass);
+  }
+
   private Bundle getRecreatedActivityOptions() {
     int displayId = getDisplayId();
     if (displayId == Display.DEFAULT_DISPLAY
