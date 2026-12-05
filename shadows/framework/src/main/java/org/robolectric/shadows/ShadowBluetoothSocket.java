@@ -6,6 +6,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -45,7 +46,7 @@ public class ShadowBluetoothSocket {
   public ShadowBluetoothSocket() {
     try {
       outputStream = new PipedOutputStream(outputStreamSink);
-      inputStream = new PipedInputStream(inputStreamFeeder);
+      inputStream = new SocketInputStream(new PipedInputStream(inputStreamFeeder));
     } catch (IOException e) {
       // Shouldn't happen. Rethrow as an unchecked exception.
       throw new RuntimeException(e);
@@ -165,10 +166,53 @@ public class ShadowBluetoothSocket {
     }
   }
 
+  /**
+   * Closes the socket. As on a device, reading {@link #getInputStream()}, including a read already
+   * blocked, throws an {@link IOException} once anything sent before the close has been read, and
+   * writing to {@link #getOutputStream()} fails; the test side of {@link #getOutputStreamSink()}
+   * reads end of stream once it has read what was written.
+   */
   @Implementation
   protected void close() throws IOException {
     state = SocketState.CLOSED;
     connectSemaphore.release();
+    closeQuietly(inputStreamFeeder);
+    closeQuietly(outputStream);
+  }
+
+  /**
+   * The socket's input stream. A device's {@code BluetoothSocket.read} throws once the socket is
+   * closed rather than returning end of stream, and apps' read loops rely on that to stop.
+   */
+  private final class SocketInputStream extends FilterInputStream {
+    SocketInputStream(InputStream in) {
+      super(in);
+    }
+
+    @Override
+    public int read() throws IOException {
+      return checkOpen(super.read());
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      return checkOpen(super.read(b, off, len));
+    }
+
+    private int checkOpen(int result) throws IOException {
+      if (result < 0 && state == SocketState.CLOSED) {
+        throw new IOException("bt socket closed, read return: " + result);
+      }
+      return result;
+    }
+  }
+
+  private static void closeQuietly(OutputStream stream) {
+    try {
+      stream.close();
+    } catch (IOException e) {
+      // Closing a pipe end does not fail; nothing to do if it did.
+    }
   }
 
   static BluetoothSocket create(BluetoothDevice device) {
