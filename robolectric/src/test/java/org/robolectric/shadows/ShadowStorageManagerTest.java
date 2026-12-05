@@ -11,6 +11,7 @@ import static org.robolectric.Shadows.shadowOf;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.app.usage.StorageStatsManager;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -56,6 +57,56 @@ public class ShadowStorageManagerTest {
   @Test
   public void getVolumeList() {
     assertThat(shadowOf(storageManager).getVolumeList()).isNotNull();
+  }
+
+  @Test
+  public void getStorageVolumes_byDefault_hasThePrimaryVolume() {
+    List<StorageVolume> volumes = storageManager.getStorageVolumes();
+
+    assertThat(volumes).hasSize(1);
+    StorageVolume volume = volumes.get(0);
+    assertThat(volume.isPrimary()).isTrue();
+    assertThat(volume.isEmulated()).isTrue();
+    assertThat(volume.isRemovable()).isFalse();
+    assertThat(volume.getState()).isEqualTo(Environment.MEDIA_MOUNTED);
+  }
+
+  @Test
+  public void getStorageVolume_byDefault_holdsExternalStorage() {
+    File file = new File(Environment.getExternalStorageDirectory(), "Pictures/photo.jpg");
+
+    StorageVolume volume = storageManager.getStorageVolume(file);
+
+    assertThat(volume).isNotNull();
+    assertThat(volume.isPrimary()).isTrue();
+  }
+
+  @Test
+  public void getPrimaryStorageVolume_byDefault_isThePrimaryVolume() {
+    assertThat(storageManager.getPrimaryStorageVolume().isPrimary()).isTrue();
+  }
+
+  @Test
+  public void getPrimaryStorageVolume_byDefault_hasNoFileSystemUuid() {
+    assertThat(storageManager.getPrimaryStorageVolume().getUuid()).isNull();
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void getPrimaryStorageVolume_byDefault_hasTheDefaultStorageUuid() throws Exception {
+    StorageVolume volume = storageManager.getPrimaryStorageVolume();
+
+    assertThat(volume.getStorageUuid()).isEqualTo(StorageManager.UUID_DEFAULT);
+    StorageStatsManager stats = getApplication().getSystemService(StorageStatsManager.class);
+    assertThat(stats.getTotalBytes(volume.getStorageUuid())).isGreaterThan(0L);
+  }
+
+  @Test
+  public void getStorageVolumes_afterAddingAVolume_hasOnlyAddedVolumes() {
+    StorageVolume added = buildAndGetStorageVolume(new File(sdcardStorage), "sd card");
+    shadowOf(storageManager).addStorageVolume(added);
+
+    assertThat(storageManager.getStorageVolumes()).containsExactly(added);
   }
 
   @Test
