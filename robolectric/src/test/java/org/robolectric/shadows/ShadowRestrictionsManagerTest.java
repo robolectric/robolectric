@@ -37,7 +37,7 @@ public final class ShadowRestrictionsManagerTest {
 
   @Test
   public void getApplicationRestrictions() {
-    assertThat(restrictionsManager.getApplicationRestrictions()).isNull();
+    assertThat(restrictionsManager.getApplicationRestrictions().isEmpty()).isTrue();
 
     Bundle bundle = new Bundle();
     bundle.putCharSequence("test_key", "test_value");
@@ -46,6 +46,21 @@ public final class ShadowRestrictionsManagerTest {
     assertThat(
             restrictionsManager.getApplicationRestrictions().getCharSequence("test_key").toString())
         .isEqualTo("test_value");
+  }
+
+  @Test
+  public void getApplicationRestrictions_byDefault_isAnEmptyBundle() {
+    Bundle restrictions = restrictionsManager.getApplicationRestrictions();
+
+    assertThat(restrictions).isNotNull();
+    assertThat(restrictions.isEmpty()).isTrue();
+  }
+
+  @Test
+  public void getApplicationRestrictions_afterSettingNull_isAnEmptyBundle() {
+    shadowOf(restrictionsManager).setApplicationRestrictions(null);
+
+    assertThat(restrictionsManager.getApplicationRestrictions().isEmpty()).isTrue();
   }
 
   @Test

@@ -25,10 +25,11 @@ public class ShadowRestrictionsManager {
   }
 
   /**
-   * @return null by default, or the value specified via {@link #setApplicationRestrictions(Bundle)}
+   * Returns the restrictions set with {@link #setApplicationRestrictions(Bundle)}, or, as on a
+   * device with no managed configuration, an empty {@link Bundle}.
    */
   @Implementation
   protected Bundle getApplicationRestrictions() {
-    return applicationRestrictions;
+    return applicationRestrictions != null ? applicationRestrictions : new Bundle();
   }
 }
