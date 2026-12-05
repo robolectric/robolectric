@@ -33,6 +33,7 @@ import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.content.UriMatcher;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -67,6 +68,7 @@ import java.text.Collator;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 
 /**
@@ -303,6 +305,71 @@ public final class FakeMediaProvider extends ContentProvider {
       throw new IllegalArgumentException("Failed to find single item for uri " + uri);
     }
     return c;
+  }
+
+  /**
+   * Handles {@code MediaStore}'s {@code scan_file} call, which {@code MediaScannerConnection} and
+   * {@code MediaStore.scanFile} use: adds the file at the given path to the media table, or finds
+   * its row if it was scanned before, and returns the row's {@link Uri} in {@link
+   * Intent#EXTRA_STREAM}, as the media provider does. The path is the call's argument, or a file
+   * {@link Uri} in the extras' {@link Intent#EXTRA_STREAM}.
+   */
+  @Override
+  public Bundle call(String method, @Nullable String arg, @Nullable Bundle extras) {
+    if (!SCAN_FILE_CALL.equals(method)) {
+      return super.call(method, arg, extras);
+    }
+    String path = arg;
+    if (path == null && extras != null) {
+      Uri fileUri = extras.getParcelable(Intent.EXTRA_STREAM);
+      path = fileUri != null ? fileUri.getPath() : null;
+    }
+    Bundle result = new Bundle();
+    result.putParcelable(Intent.EXTRA_STREAM, path == null ? null : scanFile(new File(path)));
+    return result;
+  }
+
+  private static final String SCAN_FILE_CALL = "scan_file";
+
+  private Uri scanFile(File file) {
+    String path = file.getAbsolutePath();
+    SQLiteDatabase db = dbSupplier.get();
+    try (Cursor existing =
+        db.query(
+            TABLE_NAME,
+            new String[] {MediaColumns._ID},
+            MediaColumns.DATA + "=?",
+            new String[] {path},
+            null,
+            null,
+            null)) {
+      if (existing.moveToFirst()) {
+        return MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, existing.getLong(0));
+      }
+    }
+    String displayName = file.getName();
+    ContentValues values = new ContentValues();
+    values.put(MediaColumns.DATA, path);
+    values.put(MediaColumns.DISPLAY_NAME, displayName);
+    values.put(MediaColumns.TITLE, Files.getNameWithoutExtension(displayName));
+    values.put(
+        MediaColumns.MIME_TYPE,
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(Files.getFileExtension(displayName)));
+    values.put(MediaColumns.SIZE, file.length());
+    values.put(MediaColumns.DATE_ADDED, System.currentTimeMillis() / 1000);
+    values.put(MediaColumns.DATE_MODIFIED, file.lastModified() / 1000);
+    values.put(MediaColumns.IS_PENDING, false);
+    File parent = file.getParentFile();
+    if (parent != null) {
+      values.put(MediaColumns.BUCKET_DISPLAY_NAME, parent.getName());
+      String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+      String parentPath = parent.getAbsolutePath();
+      if (parentPath.startsWith(root + File.separator)) {
+        values.put(MediaColumns.RELATIVE_PATH, parentPath.substring(root.length() + 1) + "/");
+      }
+    }
+    long rowId = db.insert(TABLE_NAME, null, values);
+    return rowId > 0 ? MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, rowId) : null;
   }
 
   @Override
