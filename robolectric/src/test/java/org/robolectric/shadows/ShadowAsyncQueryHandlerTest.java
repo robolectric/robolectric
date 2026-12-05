@@ -1,6 +1,7 @@
 package org.robolectric.shadows;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.robolectric.shadows.ShadowLooper.shadowMainLooper;
 
 import android.content.AsyncQueryHandler;
 import android.content.ContentResolver;
@@ -11,9 +12,12 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.function.BooleanSupplier;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadows.testing.CursorProvider;
 
 /** Unit tests for {@link ShadowAsyncQueryHandler}. */
@@ -25,6 +29,8 @@ public final class ShadowAsyncQueryHandlerTest {
 
   private static final int TOKEN = 22;
   private static final Object COOKIE = new Object();
+
+  @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
 
   private ContentResolver contentResolver;
 
@@ -90,6 +96,52 @@ public final class ShadowAsyncQueryHandlerTest {
     assertThat(asyncQueryHandler.token).isEqualTo(TOKEN);
     assertThat(asyncQueryHandler.cookie).isEqualTo(COOKIE);
     assertThat(asyncQueryHandler.result).isEqualTo(1);
+  }
+
+  @Test
+  public void startQuery_withRealAsyncQueryHandler_callsBackOnTheLooperLater() throws Exception {
+    setSystemPropertyRule.set("robolectric.useRealAsyncQueryHandler", "true");
+    FakeAsyncQueryHandler asyncQueryHandler = new FakeAsyncQueryHandler(contentResolver);
+    Cursor expectedCursor = new MatrixCursor(new String[0]);
+    ShadowContentResolver.registerProviderInternal(
+        FAKE_URI.getAuthority(), new CursorProvider(expectedCursor));
+
+    asyncQueryHandler.startQuery(
+        TOKEN,
+        COOKIE,
+        FAKE_URI,
+        null /* projection */,
+        null /* selection */,
+        null /* selectionArgs */,
+        null /* orderBy */);
+
+    assertThat(asyncQueryHandler.cookie).isNull();
+    idleUntil(() -> asyncQueryHandler.cookie != null);
+    assertThat(asyncQueryHandler.token).isEqualTo(TOKEN);
+    assertThat(asyncQueryHandler.cookie).isEqualTo(COOKIE);
+    assertThat(asyncQueryHandler.cursor).isSameInstanceAs(expectedCursor);
+  }
+
+  @Test
+  public void startInsert_withRealAsyncQueryHandler_callsBackOnTheLooperLater() throws Exception {
+    setSystemPropertyRule.set("robolectric.useRealAsyncQueryHandler", "true");
+    FakeAsyncQueryHandler asyncQueryHandler = new FakeAsyncQueryHandler(contentResolver);
+
+    asyncQueryHandler.startInsert(TOKEN, COOKIE, FAKE_URI, null /* initialValues */);
+
+    assertThat(asyncQueryHandler.cookie).isNull();
+    idleUntil(() -> asyncQueryHandler.cookie != null);
+    assertThat(asyncQueryHandler.uri).isEqualTo(ContentUris.withAppendedId(FAKE_URI, 1));
+  }
+
+  /** Idles the main looper until the worker thread's reply has been handled. */
+  private static void idleUntil(BooleanSupplier condition) throws InterruptedException {
+    long deadline = System.currentTimeMillis() + 5_000;
+    while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {
+      shadowMainLooper().idle();
+      Thread.sleep(5);
+    }
+    assertThat(condition.getAsBoolean()).isTrue();
   }
 
   private static class FakeAsyncQueryHandler extends AsyncQueryHandler {
