@@ -2622,6 +2622,35 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
+  public void queryIntentActivities_tiesKeepManifestOrder() {
+    String packageName = "org.example.twolaunchers";
+    // Declared Zebra first, then Alpha.
+    shadowOf(packageManager)
+        .addActivityIfNotPresent(new ComponentName(packageName, "org.example.ZebraActivity"));
+    shadowOf(packageManager)
+        .addActivityIfNotPresent(new ComponentName(packageName, "org.example.AlphaActivity"));
+    IntentFilter launcher = new IntentFilter(Intent.ACTION_MAIN);
+    launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+    shadowOf(packageManager)
+        .addIntentFilterForActivity(
+            new ComponentName(packageName, "org.example.ZebraActivity"), launcher);
+    shadowOf(packageManager)
+        .addIntentFilterForActivity(
+            new ComponentName(packageName, "org.example.AlphaActivity"), launcher);
+    Intent intent =
+        new Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(packageName);
+
+    List<ResolveInfo> resolveInfos = packageManager.queryIntentActivities(intent, 0);
+
+    assertThat(resolveInfos).hasSize(2);
+    assertThat(resolveInfos.get(0).activityInfo.name).isEqualTo("org.example.ZebraActivity");
+    assertThat(packageManager.getLaunchIntentForPackage(packageName).getComponent().getClassName())
+        .isEqualTo("org.example.ZebraActivity");
+  }
+
+  @Test
   public void testLeanbackLaunchIntentForPackage() {
     Intent intent = packageManager.getLeanbackLaunchIntentForPackage(TEST_PACKAGE_LABEL);
     assertThat(intent).isNull();
