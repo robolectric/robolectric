@@ -83,6 +83,13 @@ public class InstrumentationConfigurationTest {
   }
 
   @Test
+  public void shouldNotAcquireErrorProneAnnotations() {
+    assertThat(config.shouldAcquire("com.google.errorprone.annotations.ThreadSafe")).isFalse();
+    assertThat(config.shouldAcquire("com.google.errorprone.annotations.ThreadSafe$Suppress"))
+        .isFalse();
+  }
+
+  @Test
   public void shouldNotAcquireJdkPackages() {
     // jdk.net.LinuxSocketOptions loads libextnet, which may only be loaded by one class loader.
     assertThat(config.shouldAcquire("jdk.net.Sockets")).isFalse();

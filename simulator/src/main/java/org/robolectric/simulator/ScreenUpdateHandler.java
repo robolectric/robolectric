@@ -190,7 +190,9 @@ public class ScreenUpdateHandler extends Handler
   @FormatMethod
   private static void log(String formatString, Object... params) {
     if (DEBUG_LOGS) {
-      Log.d("ScreenUpdateHandler", String.format(formatString, params));
+      Log.d(
+          "ScreenUpdateHandler",
+          SystemClock.uptimeMillis() + ": " + String.format(formatString, params));
     }
   }
 

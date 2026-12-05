@@ -49,6 +49,10 @@ public class AndroidConfigurer {
         .doNotAcquireClass("org.robolectric.shadow.api.ShadowPicker");
 
     builder
+        // Some android-all jars (e.g. SDK 37) bundle an older copy of the Error Prone annotations.
+        // Acquiring them could load e.g. ThreadSafe from android-all but ThreadSafe$Suppress from
+        // the classpath, causing IncompatibleClassChangeError on reflection.
+        .doNotAcquirePackage("com.google.errorprone.annotations.")
         .doNotAcquirePackage("io.mockk.proxy.")
         .doNotAcquirePackage("kotlin.")
         .doNotAcquirePackage("org.bouncycastle.")

@@ -6,6 +6,7 @@ import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static org.robolectric.shadow.api.Shadow.newInstanceOf;
 import static org.robolectric.util.reflector.Reflector.reflector;
@@ -53,6 +54,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Provider;
 import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
@@ -128,8 +130,6 @@ import org.robolectric.util.reflector.Static;
 @SuppressLint("NewApi")
 public class AndroidTestEnvironment implements TestEnvironment {
 
-  private static final String CONSCRYPT_PROVIDER = "Conscrypt";
-
   /**
    * Constructing Bouncy Castle's provider registers its two thousand or so services, which takes
    * around 80 ms in a fresh JVM. It is started on a background thread as soon as this class is
@@ -195,6 +195,10 @@ public class AndroidTestEnvironment implements TestEnvironment {
     Config config = configuration.get(Config.class);
 
     ConfigurationRegistry.instance = new ConfigurationRegistry(configuration.map());
+    if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING && apiLevel < UPSIDE_DOWN_CAKE) {
+      throw new UnsupportedOperationException(
+          "RUNNING mode is not supported on API < UPSIDE_DOWN_CAKE");
+    }
 
     for (TestEnvironmentLifecyclePlugin e : testEnvironmentLifecyclePlugins) {
       e.onSetupApplicationState();
@@ -319,11 +323,24 @@ public class AndroidTestEnvironment implements TestEnvironment {
   }
 
   /**
+   * Removes every installed Conscrypt provider. Conscrypt registers itself under a name that
+   * depends on its build: "Conscrypt" for the OpenJDK build and "AndroidOpenSSL" for the Android
+   * one, so match on the provider class rather than the name.
+   */
+  private static void removeConscryptProviders() {
+    for (Provider provider : Security.getProviders()) {
+      if (provider.getClass().getName().equals(OpenSSLProvider.class.getName())) {
+        Security.removeProvider(provider.getName());
+      }
+    }
+  }
+
+  /**
    * Installs the JCA providers Android has, in Android's order: Conscrypt first, unless {@link
    * ConscryptMode} is off, then Bouncy Castle, then the AndroidKeyStore providers on S and above.
    */
   private void installSecurityProviders(ConscryptMode.Mode conscryptMode) {
-    Security.removeProvider(CONSCRYPT_PROVIDER);
+    removeConscryptProviders();
     Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
     if (conscryptMode != ConscryptMode.Mode.OFF) {
       OpenSSLProvider conscryptProvider = cachedConscryptProvider.get();

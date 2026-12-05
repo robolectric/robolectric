@@ -155,6 +155,13 @@ public class ShadowDisplayEventReceiver {
     nativeObjRegistry.getNativeObject(nativeReceiverPtr).resetState();
   }
 
+  void setLatestVsyncEventData(Object /* VsyncEventData */ vsyncEventData) {
+    long nativeReceiverPtr = displayEventReceiverReflector.getReceiverPtr();
+    if (nativeReceiverPtr != 0) {
+      nativeObjRegistry.getNativeObject(nativeReceiverPtr).latestVsyncEventData = vsyncEventData;
+    }
+  }
+
   /**
    * A simulation of the native code that provides synchronization with the display hardware frames
    * (aka vsync), that attempts to provide relatively accurate behavior, while adjusting for

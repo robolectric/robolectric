@@ -7,12 +7,17 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.nfc.INfcCardEmulation;
+import android.nfc.cardemulation.AidGroup;
 import android.nfc.cardemulation.CardEmulation;
 import android.nfc.cardemulation.CardEmulation.NfcEventCallback;
 import android.nfc.cardemulation.PollingFrame;
 import android.provider.Settings;
+import com.google.common.collect.HashBasedTable;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Table;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -37,6 +42,8 @@ public class ShadowCardEmulation {
   private static final Map<ComponentName, Map<String, Boolean>>
       pollingLoopPatternFiltersForService = new HashMap<>();
   private static String pollingLoopFilterAllowedCharactersRegex = "[a-fA-F0-9\\?\\.\\*]+";
+  private static final Table<ComponentName, String, AidGroup> dynamicAidGroups =
+      HashBasedTable.create();
 
   @RealObject CardEmulation cardEmulation;
 
@@ -100,6 +107,40 @@ public class ShadowCardEmulation {
       pollingLoopPatternFiltersForService.get(service).remove(pollingLoopFilter);
     }
     return true;
+  }
+
+  /**
+   * Registers the AIDs of a service for a category, replacing the AIDs registered for them before.
+   *
+   * <p>The AIDs are validated like on a device. Unlike on a device, the service doesn't have to be
+   * an installed card emulation service.
+   */
+  @Implementation
+  protected boolean registerAidsForService(
+      ComponentName service, String category, List<String> aids) {
+    AidGroup aidGroup = new AidGroup(aids, category);
+    dynamicAidGroups.put(service, aidGroup.getCategory(), aidGroup);
+    return true;
+  }
+
+  /**
+   * Returns the AIDs registered with {@link #registerAidsForService(ComponentName, String, List)},
+   * or {@code null} if there are none.
+   */
+  @Implementation
+  @Nullable
+  protected List<String> getAidsForService(ComponentName service, String category) {
+    AidGroup aidGroup = dynamicAidGroups.get(service, category);
+    return aidGroup == null ? null : ImmutableList.copyOf(aidGroup.getAids());
+  }
+
+  /**
+   * Removes the AIDs registered with {@link #registerAidsForService(ComponentName, String, List)},
+   * and returns whether there were any.
+   */
+  @Implementation
+  protected boolean removeAidsForService(ComponentName service, String category) {
+    return dynamicAidGroups.remove(service, category) != null;
   }
 
   /**
@@ -231,6 +272,7 @@ public class ShadowCardEmulation {
     defaultServiceForCategoryMap.clear();
     preferredService = null;
     pollingLoopPatternFiltersForService.clear();
+    dynamicAidGroups.clear();
     CardEmulationReflector reflector = reflector(CardEmulationReflector.class);
     reflector.setIsInitialized(false);
     reflector.setService(null);

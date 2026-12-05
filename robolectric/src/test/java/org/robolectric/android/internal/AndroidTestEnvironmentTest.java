@@ -335,10 +335,27 @@ public class AndroidTestEnvironmentTest {
       throws CertificateException, NoSuchAlgorithmException {
     bootstrapWrapper.callSetUpApplicationState();
     CertificateFactory factory = CertificateFactory.getInstance("X.509");
-    assertThat(factory.getProvider().getName()).isNotEqualTo("Conscrypt");
+    assertThat(factory.getProvider().getName()).isNoneOf("Conscrypt", "AndroidOpenSSL");
 
     MessageDigest digest = MessageDigest.getInstance("SHA256");
-    assertThat(digest.getProvider().getName()).isNotEqualTo("Conscrypt");
+    assertThat(digest.getProvider().getName()).isNoneOf("Conscrypt", "AndroidOpenSSL");
+  }
+
+  @Test
+  @ConscryptMode(OFF)
+  public void testWhenConscryptModeOff_removesConscryptLeftByEarlierTest() throws Exception {
+    // A Conscrypt provider left installed by an earlier test with Conscrypt on, whatever name its
+    // build registers it under.
+    Provider leftover =
+        Class.forName("org.conscrypt.OpenSSLProvider")
+            .asSubclass(Provider.class)
+            .getConstructor()
+            .newInstance();
+    Security.insertProviderAt(leftover, 1);
+
+    bootstrapWrapper.callSetUpApplicationState();
+
+    assertThat(Security.getProvider(leftover.getName())).isNull();
   }
 
   @Test

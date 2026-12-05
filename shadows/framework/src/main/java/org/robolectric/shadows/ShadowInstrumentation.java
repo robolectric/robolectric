@@ -5,7 +5,6 @@ import static android.content.pm.PackageManager.PERMISSION_DENIED;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
-import static android.os.Build.VERSION_CODES.P;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.util.Objects.requireNonNull;
@@ -57,7 +56,6 @@ import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
-import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity.IntentForResult;
@@ -121,11 +119,6 @@ public class ShadowInstrumentation {
   private boolean unbindServiceCallsOnServiceDisconnected = true;
   @Nullable private UiAutomation uiAutomation;
   private final RealBoundServices realBoundServices = new RealBoundServices();
-
-  @Implementation(minSdk = P)
-  protected Activity startActivitySync(Intent intent, Bundle options) {
-    throw new UnsupportedOperationException("Implement me!!");
-  }
 
   @Implementation
   protected void execStartActivities(
@@ -1197,8 +1190,7 @@ public class ShadowInstrumentation {
    * @param runnable a runnable to be executed
    */
   public static void runOnMainSyncNoIdle(Runnable runnable) {
-    if (ShadowLooper.looperMode() == LooperMode.Mode.INSTRUMENTATION_TEST
-        && Looper.myLooper() != Looper.getMainLooper()) {
+    if (ShadowLooper.hasTestThread() && Looper.myLooper() != Looper.getMainLooper()) {
       requireNonNull(getInstrumentation()).runOnMainSync(runnable);
     } else {
       runnable.run();

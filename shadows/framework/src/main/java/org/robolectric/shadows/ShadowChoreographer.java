@@ -3,12 +3,14 @@ package org.robolectric.shadows;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.base.Preconditions.checkState;
 import static dalvik.annotation.compat.VersionCodes.BAKLAVA;
 import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.shadows.ShadowLooper.looperMode;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
+import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
 import android.view.Choreographer.FrameCallback;
@@ -45,7 +47,7 @@ public abstract class ShadowChoreographer {
   private static volatile Duration frameDelay = Duration.ofMillis(getDefaultFrameDelay());
 
   static {
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(frameDelay.toMillis());
     }
   }
@@ -60,7 +62,10 @@ public abstract class ShadowChoreographer {
   public static class Picker extends LooperShadowPicker<ShadowChoreographer> {
 
     public Picker() {
-      super(ShadowLegacyChoreographer.class, ShadowPausedChoreographer.class);
+      super(
+          ShadowLegacyChoreographer.class,
+          ShadowPausedChoreographer.class,
+          ShadowRunningChoreographer.class);
     }
 
     @Override
@@ -84,12 +89,13 @@ public abstract class ShadowChoreographer {
    * ~11.1ms), and 30ms (approximating 30fps ~33.3ms). Choosing too small of a frame delay may
    * increase runtime as animation frames will have more steps.
    *
-   * <p>Only works in {@link LooperMode.Mode#PAUSED} looper mode.
+   * <p>Only works in {@link LooperMode.Mode#PAUSED}, {@link LooperMode.Mode#INSTRUMENTATION_TEST},
+   * and {@link LooperMode.Mode#RUNNING} looper modes.
    */
   public static void setFrameDelay(Duration delay) {
     checkState(!ShadowLooper.looperMode().equals(Mode.LEGACY), "Looper cannot be %s", Mode.LEGACY);
     frameDelay = delay;
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(delay.toMillis());
     }
   }
@@ -105,7 +111,9 @@ public abstract class ShadowChoreographer {
    * auto advanced, when unpaused the clock is advanced by the frame delay every time a frame
    * callback is added. The default is not paused.
    *
-   * <p>Only works in {@link LooperMode.Mode#PAUSED} looper mode.
+   * <p>Only works in {@link LooperMode.Mode#PAUSED} and {@link
+   * LooperMode.Mode#INSTRUMENTATION_TEST} looper modes. Has no effect in {@link
+   * LooperMode.Mode#RUNNING} looper mode, where the clock advances automatically in real time.
    */
   public static void setPaused(boolean paused) {
     checkState(!ShadowLooper.looperMode().equals(Mode.LEGACY), "Looper cannot be %s", Mode.LEGACY);
@@ -233,8 +241,11 @@ public abstract class ShadowChoreographer {
     nextVsyncTimeNanos = 0;
     isPaused = false;
     frameDelay = Duration.ofMillis(getDefaultFrameDelay());
-    if (getApiLevel() > CINNAMON_BUN) {
+    if (getApiLevel() >= CINNAMON_BUN) {
       Choreographer.setFrameDelay(frameDelay.toMillis());
+    }
+    if (getApiLevel() >= UPSIDE_DOWN_CAKE && getApiLevel() <= BAKLAVA) {
+      ShadowRunningChoreographer.resetVsyncIds();
     }
     ShadowBackdropFrameRenderer.reset();
   }
@@ -250,6 +261,9 @@ public abstract class ShadowChoreographer {
   protected interface ChoreographerReflector {
 
     @Accessor("mLastFrameTimeNanos")
+    long getLastFrameTimeNanos();
+
+    @Accessor("mLastFrameTimeNanos")
     void setLastFrameTimeNanos(long time);
 
     @Accessor("mCallbackQueues")
@@ -257,6 +271,9 @@ public abstract class ShadowChoreographer {
 
     @Accessor("mCallbackPool")
     void setCallbackPool(Object callbackPool);
+
+    @Accessor("mFrameScheduled")
+    boolean getFrameScheduled();
 
     @Accessor("mFrameScheduled")
     void setFrameScheduled(boolean frameScheduled);
@@ -282,6 +299,9 @@ public abstract class ShadowChoreographer {
 
     @Accessor("mLooper")
     Looper getLooper();
+
+    @Accessor("mHandler")
+    Handler getHandler();
 
     @Direct
     void __constructor__(Looper looper);

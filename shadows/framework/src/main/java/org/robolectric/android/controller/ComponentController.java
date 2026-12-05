@@ -58,7 +58,7 @@ public abstract class ComponentController<C extends ComponentController<C, T>, T
   }
 
   protected C invokeWhilePaused(Runnable runnable) {
-    if (ShadowLooper.looperMode() == LooperMode.Mode.PAUSED) {
+    if (ShadowLooper.looperMode() != LooperMode.Mode.LEGACY) {
       checkState(Looper.myLooper() == Looper.getMainLooper(), "Expecting to be on main thread!");
     }
     shadowMainLooper.runPaused(runnable);

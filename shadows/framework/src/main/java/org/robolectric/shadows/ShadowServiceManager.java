@@ -85,6 +85,7 @@ import android.os.IBinder;
 import android.os.IDumpstate;
 import android.os.IInterface;
 import android.os.IPowerManager;
+import android.os.IProfilingService;
 import android.os.IThermalService;
 import android.os.IUserManager;
 import android.os.RemoteException;
@@ -424,6 +425,12 @@ public class ShadowServiceManager {
           Context.ON_DEVICE_INTELLIGENCE_SERVICE,
           IOnDeviceIntelligenceManager.class.getName());
       addBinderService(binderServices, Context.DEVICE_STATE_SERVICE, IDeviceStateManager.class);
+      addBinderService(
+          binderServices,
+          ShadowProfilingManager.SERVICE_NAME,
+          IProfilingService.class,
+          BinderType.DELEGATING_PROXY,
+          new ProfilingServiceDelegate());
     }
     if (RuntimeEnvironment.getApiLevel() >= BAKLAVA) {
       addBinderService(

@@ -20,9 +20,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.robolectric.util.reflector.Reflector.reflector;
+import static org.robolectric.versioning.VersionCalculator.POST_CINNAMON_BUN;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.Application;
 import android.app.PendingIntent;
 import android.companion.virtual.IVirtualDevice;
@@ -60,11 +62,13 @@ import android.hardware.input.VirtualTouchEvent;
 import android.hardware.input.VirtualTouchscreen;
 import android.hardware.input.VirtualTouchscreenConfig;
 import android.media.AudioFormat;
+import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.WindowManager;
 import com.google.common.util.concurrent.MoreExecutors;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -72,11 +76,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
@@ -1084,6 +1090,360 @@ public class ShadowVirtualDeviceManagerTest {
     virtualDevice.close();
     assertThat(secondAudioDevice.getAudioCapture()).isNull();
     assertThat(secondCapture.read(new byte[16], 0, 16)).isEqualTo(0);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testGetDeviceIdForDisplayId_defaultInvalidAndUnownedDisplays_returnsDefaultId() {
+    assertThat(virtualDeviceManager.getDeviceIdForDisplayId(Display.DEFAULT_DISPLAY))
+        .isEqualTo(Context.DEVICE_ID_DEFAULT);
+    assertThat(virtualDeviceManager.getDeviceIdForDisplayId(Display.INVALID_DISPLAY))
+        .isEqualTo(Context.DEVICE_ID_DEFAULT);
+    assertThat(virtualDeviceManager.getDeviceIdForDisplayId(/* displayId= */ 999))
+        .isEqualTo(Context.DEVICE_ID_DEFAULT);
+
+    DisplayManager displayManager = context.getSystemService(DisplayManager.class);
+    VirtualDisplay standaloneDisplay =
+        displayManager.createVirtualDisplay(
+            "standalone",
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            DISPLAY_DPI,
+            /* surface= */ null,
+            /* flags= */ 0);
+    try {
+      assertThat(
+              virtualDeviceManager.getDeviceIdForDisplayId(
+                  standaloneDisplay.getDisplay().getDisplayId()))
+          .isEqualTo(Context.DEVICE_ID_DEFAULT);
+    } finally {
+      standaloneDisplay.release();
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testGetDeviceIdForDisplayId_returnsOwningVirtualDeviceIdAndResetsOnClose() {
+    VirtualDevice firstDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("first").build());
+    VirtualDevice secondDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 1, new VirtualDeviceParams.Builder().setName("second").build());
+    try {
+      VirtualDisplay firstDisplay =
+          firstDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("firstDisplay", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      VirtualDisplay secondDisplay =
+          secondDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("secondDisplay", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int firstDisplayId = firstDisplay.getDisplay().getDisplayId();
+      int secondDisplayId = secondDisplay.getDisplay().getDisplayId();
+
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(firstDisplayId))
+          .isEqualTo(firstDevice.getDeviceId());
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(secondDisplayId))
+          .isEqualTo(secondDevice.getDeviceId());
+
+      firstDevice.close();
+
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(firstDisplayId))
+          .isEqualTo(Context.DEVICE_ID_DEFAULT);
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(secondDisplayId))
+          .isEqualTo(secondDevice.getDeviceId());
+    } finally {
+      firstDevice.close();
+      secondDevice.close();
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testGetDeviceIdForDisplayId_releasedDisplay_returnsDefaultId() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("display", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int displayId = virtualDisplay.getDisplay().getDisplayId();
+
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(displayId))
+          .isEqualTo(virtualDevice.getDeviceId());
+
+      virtualDisplay.release();
+
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(displayId))
+          .isEqualTo(Context.DEVICE_ID_DEFAULT);
+      ShadowVirtualDevice shadowVirtualDevice = Shadow.extract(virtualDevice);
+      assertThat(shadowVirtualDevice.getDisplayIds()).isEmpty();
+      if (RuntimeEnvironment.getApiLevel() >= VANILLA_ICE_CREAM) {
+        assertThat(
+                virtualDeviceManager.getVirtualDevice(virtualDevice.getDeviceId()).getDisplayIds())
+            .isEmpty();
+      }
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void
+      testGetDeviceIdForDisplayId_removedViaShadowDisplayManager_updatesDisplayIdsAndReturnsDefaultId() {
+    DisplayManager displayManager = context.getSystemService(DisplayManager.class);
+    AtomicInteger deviceIdDuringOnDisplayRemoved = new AtomicInteger(Context.DEVICE_ID_INVALID);
+    AtomicReference<int[]> displayIdsDuringOnDisplayRemoved = new AtomicReference<>();
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      ShadowVirtualDevice shadowVirtualDevice = Shadow.extract(virtualDevice);
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("display", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int displayId = virtualDisplay.getDisplay().getDisplayId();
+      DisplayListener displayListener =
+          new DisplayListener() {
+            @Override
+            public void onDisplayAdded(int id) {}
+
+            @Override
+            public void onDisplayRemoved(int id) {
+              if (id == displayId) {
+                deviceIdDuringOnDisplayRemoved.set(
+                    virtualDeviceManager.getDeviceIdForDisplayId(id));
+                displayIdsDuringOnDisplayRemoved.set(shadowVirtualDevice.getDisplayIds());
+              }
+            }
+
+            @Override
+            public void onDisplayChanged(int id) {}
+          };
+      displayManager.registerDisplayListener(displayListener, /* handler= */ null);
+
+      try {
+        ShadowDisplayManager.removeDisplay(displayId);
+
+        assertThat(deviceIdDuringOnDisplayRemoved.get()).isEqualTo(Context.DEVICE_ID_DEFAULT);
+        assertThat(displayIdsDuringOnDisplayRemoved.get()).isEmpty();
+        assertThat(virtualDeviceManager.getDeviceIdForDisplayId(displayId))
+            .isEqualTo(Context.DEVICE_ID_DEFAULT);
+        assertThat(shadowVirtualDevice.getDisplayIds()).isEmpty();
+        // Releasing an already-removed VirtualDisplay should remain a safe no-op.
+        virtualDisplay.release();
+      } finally {
+        displayManager.unregisterDisplayListener(displayListener);
+      }
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testCreateVirtualDisplay_whenCreationFails_doesNotTrackDisplayId() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      assertThrows(
+          NullPointerException.class,
+          new ThrowingRunnable() {
+            @Override
+            public void run() {
+              virtualDevice.createVirtualDisplay(
+                  /* config= */ null, /* executor= */ null, /* callback= */ null);
+            }
+          });
+
+      ShadowVirtualDevice shadowVirtualDevice = Shadow.extract(virtualDevice);
+      assertThat(shadowVirtualDevice.getDisplayIds()).isEmpty();
+
+      DisplayManager displayManager = context.getSystemService(DisplayManager.class);
+      VirtualDisplay standaloneDisplay =
+          displayManager.createVirtualDisplay(
+              "standalone",
+              DISPLAY_WIDTH,
+              DISPLAY_HEIGHT,
+              DISPLAY_DPI,
+              /* surface= */ null,
+              /* flags= */ 0);
+      try {
+        assertThat(
+                virtualDeviceManager.getDeviceIdForDisplayId(
+                    standaloneDisplay.getDisplay().getDisplayId()))
+            .isEqualTo(Context.DEVICE_ID_DEFAULT);
+      } finally {
+        standaloneDisplay.release();
+      }
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testGetDeviceIdForDisplayId_availableDuringOnDisplayAddedCallback() {
+    DisplayManager displayManager = context.getSystemService(DisplayManager.class);
+    AtomicInteger deviceIdDuringCallback = new AtomicInteger(Context.DEVICE_ID_DEFAULT);
+    DisplayListener displayListener =
+        new DisplayListener() {
+          @Override
+          public void onDisplayAdded(int displayId) {
+            deviceIdDuringCallback.set(virtualDeviceManager.getDeviceIdForDisplayId(displayId));
+          }
+
+          @Override
+          public void onDisplayRemoved(int displayId) {}
+
+          @Override
+          public void onDisplayChanged(int displayId) {}
+        };
+    displayManager.registerDisplayListener(displayListener, /* handler= */ null);
+
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      virtualDevice.createVirtualDisplay(
+          getVirtualDisplayConfig("display", /* surface= */ null, /* flags= */ 0),
+          /* executor= */ null,
+          /* callback= */ null);
+      ShadowLooper.idleMainLooper();
+
+      assertThat(deviceIdDuringCallback.get()).isEqualTo(virtualDevice.getDeviceId());
+    } finally {
+      displayManager.unregisterDisplayListener(displayListener);
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testGetDeviceIdForDisplayId_whenDisplayManagerGlobalReset_returnsDefaultId() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("display", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int displayId = virtualDisplay.getDisplay().getDisplayId();
+
+      ShadowDisplayManagerGlobal.reset();
+
+      assertThat(virtualDeviceManager.getDeviceIdForDisplayId(displayId))
+          .isEqualTo(Context.DEVICE_ID_DEFAULT);
+      ShadowVirtualDevice shadowVirtualDevice = Shadow.extract(virtualDevice);
+      assertThat(shadowVirtualDevice.getDisplayIds()).isEmpty();
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testLaunchActivityOnVirtualDisplay_setsDeviceIdAndAttributionSourceBeforeOnCreate() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("projectedDisplay", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int displayId = virtualDisplay.getDisplay().getDisplayId();
+      Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
+
+      try (ActivityController<DeviceIdRecordingActivity> controller =
+          Robolectric.buildActivity(DeviceIdRecordingActivity.class, new Intent(), options)
+              .setup()) {
+        DeviceIdRecordingActivity activity = controller.get();
+        assertThat(activity.deviceIdInOnCreate).isEqualTo(virtualDevice.getDeviceId());
+        assertThat(activity.getDeviceId()).isEqualTo(virtualDevice.getDeviceId());
+        if (RuntimeEnvironment.getApiLevel() >= VANILLA_ICE_CREAM) {
+          assertThat(activity.attributionSourceDeviceIdInOnCreate)
+              .isEqualTo(virtualDevice.getDeviceId());
+          assertThat(activity.getAttributionSource().getDeviceId())
+              .isEqualTo(virtualDevice.getDeviceId());
+        }
+
+        controller.recreate();
+        DeviceIdRecordingActivity recreated = controller.get();
+        assertThat(recreated.deviceIdInOnCreate).isEqualTo(virtualDevice.getDeviceId());
+        assertThat(recreated.getDeviceId()).isEqualTo(virtualDevice.getDeviceId());
+      }
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testActivityLaunchOnVirtualDisplay_setsDeviceIdAndPreservesOnRecreate() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("projectedDisplay", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      int expectedDeviceId = virtualDevice.getDeviceId();
+      int displayId = virtualDisplay.getDisplay().getDisplayId();
+      Intent intent = new Intent(context, DeviceIdRecordingActivity.class);
+      Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
+
+      try (ActivityController<DeviceIdRecordingActivity> controller =
+          Robolectric.buildActivity(DeviceIdRecordingActivity.class, intent, options).setup()) {
+        assertThat(controller.get().deviceIdInOnCreate).isEqualTo(expectedDeviceId);
+        assertThat(controller.get().getDeviceId()).isEqualTo(expectedDeviceId);
+
+        controller.recreate();
+        assertThat(controller.get().deviceIdInOnCreate).isEqualTo(expectedDeviceId);
+        assertThat(controller.get().getDeviceId()).isEqualTo(expectedDeviceId);
+      }
+    }
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = POST_CINNAMON_BUN)
+  public void testCreateDisplayAndWindowContext_onVirtualDisplay_setsDeviceId() {
+    try (VirtualDevice virtualDevice =
+        virtualDeviceManager.createVirtualDevice(
+            /* associationId= */ 0, new VirtualDeviceParams.Builder().setName("foo").build())) {
+      VirtualDisplay virtualDisplay =
+          virtualDevice.createVirtualDisplay(
+              getVirtualDisplayConfig("projectedDisplay", /* surface= */ null, /* flags= */ 0),
+              /* executor= */ null,
+              /* callback= */ null);
+      Display display = virtualDisplay.getDisplay();
+
+      Context displayContext = context.createDisplayContext(display);
+      assertThat(displayContext.getDeviceId()).isEqualTo(virtualDevice.getDeviceId());
+
+      Context windowContext =
+          context.createWindowContext(
+              display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, /* options= */ null);
+      assertThat(windowContext.getDeviceId()).isEqualTo(virtualDevice.getDeviceId());
+
+      if (RuntimeEnvironment.getApiLevel() >= VANILLA_ICE_CREAM) {
+        assertThat(displayContext.getAttributionSource().getDeviceId())
+            .isEqualTo(virtualDevice.getDeviceId());
+        assertThat(windowContext.getAttributionSource().getDeviceId())
+            .isEqualTo(virtualDevice.getDeviceId());
+      }
+    }
+  }
+
+  private static final class DeviceIdRecordingActivity extends Activity {
+    int deviceIdInOnCreate = Context.DEVICE_ID_INVALID;
+    int attributionSourceDeviceIdInOnCreate = Context.DEVICE_ID_INVALID;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      deviceIdInOnCreate = getDeviceId();
+      if (RuntimeEnvironment.getApiLevel() >= VANILLA_ICE_CREAM) {
+        attributionSourceDeviceIdInOnCreate = getAttributionSource().getDeviceId();
+      }
+    }
   }
 
   private static AudioFormat createAudioCaptureFormat() {
