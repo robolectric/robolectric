@@ -2,6 +2,8 @@ package org.robolectric.shadows;
 
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import java.util.HashMap;
 import java.util.Map;
 import org.robolectric.annotation.Implementation;
@@ -222,21 +224,73 @@ public class ShadowKeyCharacterMap {
   @Implementation
   protected static char nativeGetCharacter(long ptr, int keyCode, int metaState) {
     // Imitating KeyCharacterMap::matchesMetaState: a key's behaviors only match Ctrl, Alt or Meta
-    // when they name them, and the keys modelled here have none that do, so a chord such as Ctrl+A
-    // has no character and a text field treats it as a shortcut.
-    if ((metaState & (KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON)) != 0) {
+    // when they name them. No key of Virtual.kcm has a character for Ctrl or Meta, so a chord such
+    // as Ctrl+A has no character and a text field treats it as a shortcut. Only the keys in
+    // ALT_BEHAVIORS have one for Alt.
+    if ((metaState & (KeyEvent.META_CTRL_ON | KeyEvent.META_META_ON)) != 0) {
+      return 0;
+    }
+    if ((metaState & KeyEvent.META_ALT_ON) != 0) {
+      for (Behavior behavior : ALT_BEHAVIORS.getOrDefault(keyCode, ImmutableList.of())) {
+        if ((metaState & behavior.metaState) == behavior.metaState) {
+          return behavior.character;
+        }
+      }
       return 0;
     }
     boolean metaShiftOn = (metaState & KeyEvent.META_SHIFT_ON) != 0;
     Character character = KEY_CODE_TO_CHAR.get(keyCode);
     if (character == null) {
       return 0;
+    } else if (Character.isLetter(character)) {
+      // Letter keys are "shift, capslock: 'A'" and "shift+capslock: 'a'".
+      boolean capsLockOn = (metaState & KeyEvent.META_CAPS_LOCK_ON) != 0;
+      return metaShiftOn != capsLockOn ? character : Character.toLowerCase(character);
     } else if (metaShiftOn) {
       return KEY_CODE_TO_CHAR_SHIFT_ON.getOrDefault(keyCode, character);
     } else {
-      return Character.toLowerCase(character);
+      return character;
     }
   }
+
+  /** A character a key has while at least the given meta keys are held. */
+  private static final class Behavior {
+    final int metaState;
+    final char character;
+
+    Behavior(int metaState, char character) {
+      this.metaState = metaState;
+      this.character = character;
+    }
+  }
+
+  private static final int ALT = KeyEvent.META_ALT_ON;
+  private static final int SHIFT = KeyEvent.META_SHIFT_ON;
+  private static final int CAPS_LOCK = KeyEvent.META_CAPS_LOCK_ON;
+
+  /**
+   * The behaviors of Virtual.kcm that name Alt, in the order KeyCharacterMap tries them: the last
+   * one a key defines comes first. The combining accents are dead keys.
+   */
+  private static final ImmutableMap<Integer, ImmutableList<Behavior>> ALT_BEHAVIORS =
+      ImmutableMap.<Integer, ImmutableList<Behavior>>builder()
+          .put(
+              KeyEvent.KEYCODE_C,
+              ImmutableList.of(
+                  new Behavior(SHIFT | CAPS_LOCK | ALT, '\u00e7'),
+                  new Behavior(CAPS_LOCK | ALT, '\u00c7'),
+                  new Behavior(SHIFT | ALT, '\u00c7'),
+                  new Behavior(ALT, '\u00e7')))
+          .put(KeyEvent.KEYCODE_E, ImmutableList.of(new Behavior(ALT, '\u0301')))
+          .put(KeyEvent.KEYCODE_I, ImmutableList.of(new Behavior(ALT, '\u0302')))
+          .put(KeyEvent.KEYCODE_N, ImmutableList.of(new Behavior(ALT, '\u0303')))
+          .put(KeyEvent.KEYCODE_S, ImmutableList.of(new Behavior(ALT, '\u00df')))
+          .put(KeyEvent.KEYCODE_U, ImmutableList.of(new Behavior(ALT, '\u0308')))
+          .put(KeyEvent.KEYCODE_6, ImmutableList.of(new Behavior(ALT | SHIFT, '\u0302')))
+          .put(
+              KeyEvent.KEYCODE_GRAVE,
+              ImmutableList.of(new Behavior(ALT | SHIFT, '\u0303'), new Behavior(ALT, '\u0300')))
+          .buildOrThrow();
 
   private static KeyEvent getDownEvent(char a) {
     return new KeyEvent(
