@@ -120,11 +120,12 @@ public class ShadowContentResolver {
       }
     }
 
+    /**
+     * Whether this observer is registered for {@code test}: on that URI, or above it with {@code
+     * notifyForDescendants}. {@link ShadowContentResolver#getContentObservers(Uri)} uses this.
+     */
     public boolean matches(Uri test) {
-      if (!Objects.equals(uri.getScheme(), test.getScheme())) {
-        return false;
-      }
-      if (!Objects.equals(uri.getAuthority(), test.getAuthority())) {
+      if (!sameAuthority(test)) {
         return false;
       }
 
@@ -133,6 +134,31 @@ public class ShadowContentResolver {
 
       return Objects.equals(uriPath, testPath)
           || (notifyForDescendants && testPath != null && testPath.startsWith(uriPath));
+    }
+
+    /**
+     * Whether a change to {@code changed} reaches this observer, as in the content service's
+     * observer tree: a change to a URI reaches observers on it and on every URI below it, and
+     * observers above it only if they asked for descendants. Paths are compared by segment, so an
+     * observer on /event does not hear about /events.
+     */
+    boolean isNotifiedOf(Uri changed) {
+      if (!sameAuthority(changed)) {
+        return false;
+      }
+      List<String> observed = uri.getPathSegments();
+      List<String> changedPath = changed.getPathSegments();
+      return startsWith(observed, changedPath)
+          || (notifyForDescendants && startsWith(changedPath, observed));
+    }
+
+    private boolean sameAuthority(Uri test) {
+      return Objects.equals(uri.getScheme(), test.getScheme())
+          && Objects.equals(uri.getAuthority(), test.getAuthority());
+    }
+
+    private static boolean startsWith(List<String> path, List<String> prefix) {
+      return path.size() >= prefix.size() && path.subList(0, prefix.size()).equals(prefix);
     }
   }
 
@@ -484,7 +510,7 @@ public class ShadowContentResolver {
     notifiedUris.add(new NotifiedUri(uri, observer, flags));
 
     for (ContentObserverEntry entry : contentObservers) {
-      if (entry.matches(uri) && entry.observer != observer) {
+      if (entry.isNotifiedOf(uri) && entry.observer != observer) {
         entry.observer.dispatchChange(false, uri);
       }
     }
