@@ -13,6 +13,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.annotation.RequiresApi;
 import android.annotation.RequiresPermission;
+import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -39,6 +40,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import javax.annotation.Nonnull;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -168,9 +170,50 @@ public class ShadowAudioManager {
   protected void setStreamVolume(int streamType, int index, int flags) {
     AudioStream stream = streamStatus.get(streamType);
     if (stream != null) {
+      int previousVolume = stream.getCurrentVolume();
       stream.setCurrentVolume(index);
       stream.setFlag(flags);
+      sendVolumeChanged(streamType, previousVolume, stream.getCurrentVolume());
     }
+  }
+
+  /**
+   * Broadcasts {@link AudioManager#VOLUME_CHANGED_ACTION} when a stream's volume changes, as the
+   * audio service does; framework and AndroidX {@code MediaRouter} listen for it.
+   */
+  private static void sendVolumeChanged(int streamType, int previousVolume, int volume) {
+    if (previousVolume == volume) {
+      return;
+    }
+    RuntimeEnvironment.getApplication()
+        .sendBroadcast(
+            new Intent(AudioManager.VOLUME_CHANGED_ACTION)
+                .putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, streamType)
+                .putExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, volume)
+                .putExtra(AudioManager.EXTRA_PREV_VOLUME_STREAM_VALUE, previousVolume));
+  }
+
+  /**
+   * Implements {@link AudioManager#adjustVolume(int, int)} on the music stream, the stream a device
+   * adjusts when no other stream is active.
+   */
+  @Implementation
+  protected void adjustVolume(int direction, int flags) {
+    adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, flags);
+  }
+
+  /**
+   * Implements {@link AudioManager#adjustSuggestedStreamVolume(int, int, int)}: the suggested
+   * stream, or the music stream for {@link AudioManager#USE_DEFAULT_STREAM_TYPE}.
+   */
+  @Implementation
+  protected void adjustSuggestedStreamVolume(int direction, int suggestedStreamType, int flags) {
+    adjustStreamVolume(
+        suggestedStreamType == AudioManager.USE_DEFAULT_STREAM_TYPE
+            ? AudioManager.STREAM_MUSIC
+            : suggestedStreamType,
+        direction,
+        flags);
   }
 
   @Implementation
@@ -425,7 +468,7 @@ public class ShadowAudioManager {
         }
         int raisedVolume = streamVolume + 1;
         if (raisedVolume <= streamMaxVolume) {
-          setStreamVolume(raisedVolume);
+          setStreamVolume(streamType, raisedVolume, flags);
         }
         break;
       case AudioManager.ADJUST_LOWER:
@@ -434,7 +477,7 @@ public class ShadowAudioManager {
         }
         int lowerVolume = streamVolume - 1;
         if (lowerVolume >= 1) {
-          setStreamVolume(lowerVolume);
+          setStreamVolume(streamType, lowerVolume, flags);
         }
         break;
       default:
