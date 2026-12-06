@@ -4,14 +4,18 @@ import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 
+import android.Manifest;
 import android.annotation.RequiresApi;
 import android.annotation.SystemApi;
 import android.app.JobSchedulerImpl;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.app.job.JobWorkItem;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +30,14 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 
+/**
+ * Shadow for {@link JobScheduler}.
+ *
+ * <p>Set the {@code robolectric.validateJobNetworkPermission} system property to {@code true} to
+ * make {@link JobScheduler#schedule} throw a {@link SecurityException}, as a device does from U,
+ * when an app targeting U or above schedules a job with a network constraint without {@code
+ * ACCESS_NETWORK_STATE}. It is off by default.
+ */
 @Implements(JobScheduler.class)
 public abstract class ShadowJobScheduler {
 
@@ -95,6 +107,7 @@ public abstract class ShadowJobScheduler {
     @Override
     @Implementation
     public int schedule(JobInfo job) {
+      enforceNetworkPermission(job);
       if (jobsToFail.contains(job.getId())) {
         return JobScheduler.RESULT_FAILURE;
       }
@@ -105,6 +118,50 @@ public abstract class ShadowJobScheduler {
 
       scheduledJobs().put(job.getId(), job);
       return JobScheduler.RESULT_SUCCESS;
+    }
+
+    private static boolean validateJobNetworkPermission() {
+      return Boolean.getBoolean("robolectric.validateJobNetworkPermission");
+    }
+
+    /**
+     * From U, an app targeting U or above needs {@code ACCESS_NETWORK_STATE} to schedule a job with
+     * a network constraint. Only checked when {@code robolectric.validateJobNetworkPermission} is
+     * {@code true}.
+     */
+    private static void enforceNetworkPermission(JobInfo job) {
+      if (!validateJobNetworkPermission()
+          || RuntimeEnvironment.getApiLevel() < UPSIDE_DOWN_CAKE
+          || job.getRequiredNetwork() == null) {
+        return;
+      }
+      Context context = RuntimeEnvironment.getApplication();
+      if (context.getApplicationInfo().targetSdkVersion >= UPSIDE_DOWN_CAKE
+          && !hasNormalPermission(context, Manifest.permission.ACCESS_NETWORK_STATE)) {
+        throw new SecurityException(
+            Manifest.permission.ACCESS_NETWORK_STATE
+                + " required for jobs with a connectivity constraint");
+      }
+    }
+
+    /**
+     * Whether the app holds a normal permission: granted by a test, or requested in its manifest,
+     * since a device grants a normal permission an app requests at install.
+     */
+    private static boolean hasNormalPermission(Context context, String permission) {
+      if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+        return true;
+      }
+      try {
+        String[] requested =
+            context
+                .getPackageManager()
+                .getPackageInfo(context.getPackageName(), PackageManager.GET_PERMISSIONS)
+                .requestedPermissions;
+        return requested != null && Arrays.asList(requested).contains(permission);
+      } catch (PackageManager.NameNotFoundException e) {
+        return false;
+      }
     }
 
     /**

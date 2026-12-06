@@ -5,8 +5,10 @@ import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
 import android.app.job.JobInfo;
@@ -269,6 +271,76 @@ public class ShadowJobSchedulerTest {
 
     assertThat(jobScheduler.getAllPendingJobs()).isEmpty();
     assertThat(jobScheduler.forNamespace("namespace").getPendingJob(99)).isEqualTo(jobInfo);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_networkJob_targetingU_withoutValidationProperty_isScheduled() {
+    context.getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+
+    assertThat(jobScheduler.schedule(networkJob())).isEqualTo(JobScheduler.RESULT_SUCCESS);
+    assertThat(jobScheduler.getAllPendingJobs()).hasSize(1);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_networkJob_targetingU_withoutNetworkStatePermission_throws() {
+    setSystemPropertyRule.set("robolectric.validateJobNetworkPermission", "true");
+    context.getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+
+    assertThrows(SecurityException.class, () -> jobScheduler.schedule(networkJob()));
+    assertThat(jobScheduler.getAllPendingJobs()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_networkJob_targetingU_withNetworkStatePermission_isScheduled() {
+    setSystemPropertyRule.set("robolectric.validateJobNetworkPermission", "true");
+    context.getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+    shadowOf(context).grantPermissions(Manifest.permission.ACCESS_NETWORK_STATE);
+
+    assertThat(jobScheduler.schedule(networkJob())).isEqualTo(JobScheduler.RESULT_SUCCESS);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_networkJob_targetingU_withNetworkStatePermissionInManifest_isScheduled() {
+    setSystemPropertyRule.set("robolectric.validateJobNetworkPermission", "true");
+    context.getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+    shadowOf(context.getPackageManager())
+            .getInternalMutablePackageInfo(context.getPackageName())
+            .requestedPermissions =
+        new String[] {Manifest.permission.ACCESS_NETWORK_STATE};
+
+    assertThat(jobScheduler.schedule(networkJob())).isEqualTo(JobScheduler.RESULT_SUCCESS);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_jobWithoutNetwork_targetingU_doesNotNeedNetworkStatePermission() {
+    setSystemPropertyRule.set("robolectric.validateJobNetworkPermission", "true");
+    context.getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+    JobInfo jobInfo =
+        new JobInfo.Builder(99, new ComponentName(context, "component_class_name"))
+            .setPeriodic(1000)
+            .build();
+
+    assertThat(jobScheduler.schedule(jobInfo)).isEqualTo(JobScheduler.RESULT_SUCCESS);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void schedule_networkJob_targetingT_doesNotNeedNetworkStatePermission() {
+    setSystemPropertyRule.set("robolectric.validateJobNetworkPermission", "true");
+    context.getApplicationInfo().targetSdkVersion = TIRAMISU;
+
+    assertThat(jobScheduler.schedule(networkJob())).isEqualTo(JobScheduler.RESULT_SUCCESS);
+  }
+
+  private JobInfo networkJob() {
+    return new JobInfo.Builder(99, new ComponentName(context, "component_class_name"))
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+        .build();
   }
 
   @Test
