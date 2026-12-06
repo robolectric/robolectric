@@ -19,7 +19,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.file.Files;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.R;
 import org.robolectric.Robolectric;
@@ -32,6 +34,8 @@ import org.robolectric.annotation.ResourcesMode.Mode;
 @RunWith(AndroidJUnit4.class)
 public class ShadowContextTest {
   private final Context context = ApplicationProvider.getApplicationContext();
+
+  @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Test
   public void createConfigurationContext() {
@@ -158,16 +162,20 @@ public class ShadowContextTest {
   }
 
   @Test
-  public void getDatabasePath_shouldAllowAbsolutePaths() {
-    String testDbName;
+  public void getDatabasePath_shouldAllowAbsolutePathsAndCreateParent() {
+    File parent = new File(temporaryFolder.getRoot(), "databases");
+    String testDbName = new File(parent, "abc.db").getAbsolutePath();
 
-    if (System.getProperty("os.name").startsWith("Windows")) {
-      testDbName = "C:\\absolute\\full\\path\\to\\db\\abc.db";
-    } else {
-      testDbName = "/absolute/full/path/to/db/abc.db";
-    }
     File dbFile = context.getDatabasePath(testDbName);
     assertThat(dbFile).isEqualTo(new File(testDbName));
+    assertThat(parent.isDirectory()).isTrue();
+  }
+
+  @Test
+  public void getDatabasePath_shouldCreateParentForRelativePath() {
+    File dbFile = context.getDatabasePath("nested/abc.db");
+
+    assertThat(dbFile.getParentFile().isDirectory()).isTrue();
   }
 
   @Test
