@@ -791,6 +791,35 @@ public class ShadowApplicationTest {
         () -> context.registerReceiver(new TestBroadcastReceiver(), filter));
   }
 
+  @SuppressLint("UnspecifiedRegisterReceiverFlag")
+  @Test
+  @Config(
+      manifest = "TestAndroidManifestWithTargetSdk34.xml",
+      minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void registerReceiver_withoutExportedFlagsForProtectedBroadcastsOnly_succeeds() {
+    setSystemPropertyRule.set("robolectric.validateReceiverExportFlags", "true");
+    IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+    filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+
+    context.registerReceiver(new TestBroadcastReceiver(), filter);
+  }
+
+  @SuppressLint("UnspecifiedRegisterReceiverFlag")
+  @Test
+  @Config(
+      manifest = "TestAndroidManifestWithTargetSdk34.xml",
+      minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void
+      registerReceiver_withoutExportedFlagsForProtectedAndOtherBroadcasts_throwsSecurityException() {
+    setSystemPropertyRule.set("robolectric.validateReceiverExportFlags", "true");
+    IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+    filter.addAction("org.robolectric.CUSTOM_ACTION");
+
+    assertThrows(
+        SecurityException.class,
+        () -> context.registerReceiver(new TestBroadcastReceiver(), filter));
+  }
+
   @Test
   @Config(
       manifest = "TestAndroidManifestWithTargetSdk34.xml",
