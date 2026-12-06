@@ -57,4 +57,14 @@ public class ShadowPosix {
   protected StructStat fstat(FileDescriptor fd) throws ErrnoException {
     return stat(null);
   }
+
+  @Implementation
+  protected String readlink(String path) throws ErrnoException {
+    return ShadowLinux.readlinkPath(path);
+  }
+
+  @Implementation
+  protected void symlink(String oldPath, String newPath) throws ErrnoException {
+    ShadowLinux.symlinkPath(oldPath, newPath);
+  }
 }

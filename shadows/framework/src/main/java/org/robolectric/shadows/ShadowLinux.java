@@ -17,6 +17,13 @@ import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousCloseException;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotLinkException;
+import java.nio.file.Path;
 import java.time.Duration;
 import libcore.io.Linux;
 import org.robolectric.annotation.Implementation;
@@ -110,6 +117,54 @@ public class ShadowLinux {
     } catch (IOException e) {
       // Most likely EIO
       throw new ErrnoException("pread", OsConstants.EIO, e);
+    }
+  }
+
+  @Implementation
+  protected String readlink(String path) throws ErrnoException {
+    return readlinkPath(path);
+  }
+
+  @Implementation
+  protected void symlink(String oldPath, String newPath) throws ErrnoException {
+    symlinkPath(oldPath, newPath);
+  }
+
+  static String readlinkPath(String path) throws ErrnoException {
+    if (path == null) {
+      throw new ErrnoException("readlink", OsConstants.EFAULT);
+    }
+    try {
+      return Files.readSymbolicLink(Path.of(path)).toString();
+    } catch (NoSuchFileException e) {
+      throw new ErrnoException("readlink", OsConstants.ENOENT, e);
+    } catch (NotLinkException e) {
+      throw new ErrnoException("readlink", OsConstants.EINVAL, e);
+    } catch (AccessDeniedException e) {
+      throw new ErrnoException("readlink", OsConstants.EACCES, e);
+    } catch (InvalidPathException e) {
+      throw new ErrnoException("readlink", OsConstants.EINVAL, e);
+    } catch (IOException e) {
+      throw new ErrnoException("readlink", OsConstants.EIO, e);
+    }
+  }
+
+  static void symlinkPath(String oldPath, String newPath) throws ErrnoException {
+    if (oldPath == null || newPath == null) {
+      throw new ErrnoException("symlink", OsConstants.EFAULT);
+    }
+    try {
+      Files.createSymbolicLink(Path.of(newPath), Path.of(oldPath));
+    } catch (FileAlreadyExistsException e) {
+      throw new ErrnoException("symlink", OsConstants.EEXIST, e);
+    } catch (NoSuchFileException e) {
+      throw new ErrnoException("symlink", OsConstants.ENOENT, e);
+    } catch (AccessDeniedException e) {
+      throw new ErrnoException("symlink", OsConstants.EACCES, e);
+    } catch (InvalidPathException e) {
+      throw new ErrnoException("symlink", OsConstants.EINVAL, e);
+    } catch (IOException e) {
+      throw new ErrnoException("symlink", OsConstants.EIO, e);
     }
   }
 

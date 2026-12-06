@@ -1,0 +1,83 @@
+package org.robolectric.shadows;
+
+import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
+
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+
+/** Unit tests for {@link ShadowLinux} and {@link ShadowPosix}. */
+@RunWith(AndroidJUnit4.class)
+public final class ShadowLinuxTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @Test
+  public void readlink_symlink_returnsTargetPath() throws Exception {
+    Path target = temporaryFolder.newFile("target.txt").toPath();
+    Path link = temporaryFolder.getRoot().toPath().resolve("link.txt");
+    Files.createSymbolicLink(link, target);
+
+    assertThat(Os.readlink(link.toString())).isEqualTo(target.toString());
+  }
+
+  @Test
+  public void readlink_regularFile_throwsEinval() throws Exception {
+    Path regularFile = temporaryFolder.newFile("regular.txt").toPath();
+
+    ErrnoException exception =
+        assertThrows(ErrnoException.class, () -> Os.readlink(regularFile.toString()));
+    assertThat(exception.errno).isEqualTo(OsConstants.EINVAL);
+  }
+
+  @Test
+  public void readlink_nonExistentPath_throwsEnoent() {
+    Path missing = temporaryFolder.getRoot().toPath().resolve("does_not_exist");
+
+    ErrnoException exception =
+        assertThrows(ErrnoException.class, () -> Os.readlink(missing.toString()));
+    assertThat(exception.errno).isEqualTo(OsConstants.ENOENT);
+  }
+
+  @Test
+  public void readlink_nullPath_throwsEfault() {
+    ErrnoException exception = assertThrows(ErrnoException.class, () -> Os.readlink(null));
+    assertThat(exception.errno).isEqualTo(OsConstants.EFAULT);
+  }
+
+  @Test
+  public void symlink_createsSymbolicLinkReadableByReadlink() throws Exception {
+    Path target = temporaryFolder.newFile("symlink_target.txt").toPath();
+    Path link = temporaryFolder.getRoot().toPath().resolve("created_link.txt");
+
+    Os.symlink(target.toString(), link.toString());
+
+    assertThat(Files.isSymbolicLink(link)).isTrue();
+    assertThat(Os.readlink(link.toString())).isEqualTo(target.toString());
+  }
+
+  @Test
+  public void symlink_existingTarget_throwsEexist() throws Exception {
+    Path target = temporaryFolder.newFile("target2.txt").toPath();
+    Path existing = temporaryFolder.newFile("existing.txt").toPath();
+
+    ErrnoException exception =
+        assertThrows(
+            ErrnoException.class, () -> Os.symlink(target.toString(), existing.toString()));
+    assertThat(exception.errno).isEqualTo(OsConstants.EEXIST);
+  }
+
+  @Test
+  public void symlink_nullPath_throwsEfault() {
+    ErrnoException exception = assertThrows(ErrnoException.class, () -> Os.symlink(null, "/tmp/x"));
+    assertThat(exception.errno).isEqualTo(OsConstants.EFAULT);
+  }
+}
