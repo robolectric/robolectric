@@ -35,7 +35,12 @@ import org.w3c.dom.NodeList;
  *
  * @see <a href="https://developer.android.com/guide/topics/manifest/manifest-intro.html">Android
  *     App Manifest</a>
+ * @deprecated This class dates from Robolectric's legacy resources, which have been removed.
+ *     Robolectric now reads the app's manifest from the APK that the build system provides (see
+ *     http://robolectric.org/getting-started/), and the framework's own parsing of that APK is the
+ *     source of truth. This class will be removed in a future release.
  */
+@Deprecated
 @SuppressWarnings("NewApi")
 public class AndroidManifest implements UsesSdk {
   private final Path androidManifestFile;

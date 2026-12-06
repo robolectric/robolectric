@@ -29,14 +29,22 @@ public @interface Config {
    * constants must be avoided in order to dodge a JDK 1.7 bug. error: annotation Config is missing
    * value for the attribute &lt;clinit&gt; See <a
    * href="https://bugs.openjdk.java.net/browse/JDK-8013485">JDK-8013485</a>.
+   *
+   * @deprecated Only meaningful for the deprecated {@link #manifest()}. Robolectric reads the app's
+   *     manifest from the APK that the build system provides.
    */
-  String NONE = "--none";
+  @Deprecated String NONE = "--none";
 
   String DEFAULT_VALUE_STRING = "--default";
   int DEFAULT_VALUE_INT = -1;
   float DEFAULT_FONT_SCALE = 1.0f;
 
-  String DEFAULT_MANIFEST_NAME = "AndroidManifest.xml";
+  /**
+   * @deprecated Only meaningful for the deprecated {@link #manifest()}. Robolectric reads the app's
+   *     manifest from the APK that the build system provides.
+   */
+  @Deprecated String DEFAULT_MANIFEST_NAME = "AndroidManifest.xml";
+
   Class<? extends Application> DEFAULT_APPLICATION = DefaultApplication.class;
   String DEFAULT_QUALIFIERS = "";
 
@@ -361,6 +369,11 @@ public @interface Config {
       return this;
     }
 
+    /**
+     * @deprecated {@link Config#manifest()} is deprecated. Robolectric reads the app's manifest
+     *     from the APK that the build system provides.
+     */
+    @Deprecated
     public @NonNull Builder setManifest(@NonNull String manifest) {
       this.manifest = manifest;
       return this;
