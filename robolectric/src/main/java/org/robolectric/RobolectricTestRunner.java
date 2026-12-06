@@ -388,7 +388,10 @@ public class RobolectricTestRunner extends SandboxTestRunner {
    * configuration.
    *
    * @param config Specification of the SDK version, manifest file, package name, etc.
+   * @deprecated Robolectric reads the app's manifest from the APK that the build system provides.
+   *     Overriding this to supply a different manifest will stop being supported.
    */
+  @Deprecated
   protected ManifestFactory getManifestFactory(Config config) {
     Properties properties = getBuildSystemApiProperties();
     if (properties == null) {
