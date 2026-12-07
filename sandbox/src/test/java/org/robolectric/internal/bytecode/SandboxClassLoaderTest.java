@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import static org.robolectric.util.ReflectionHelpers.newInstance;
 import static org.robolectric.util.ReflectionHelpers.setStaticField;
 
+import java.io.InputStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -134,6 +135,20 @@ public class SandboxClassLoaderTest {
       fail("class shouldn't be instrumented!");
     } catch (Exception e) {
       // expected
+    }
+  }
+
+  @Test
+  public void moduleOfAcquiredClass_findsClassPathResources() throws Exception {
+    try (SandboxClassLoader classLoader = new SandboxClassLoader(configureBuilder().build())) {
+      Class<?> exampleClass = classLoader.loadClass(AnUninstrumentedClass.class.getName());
+      assertSame(classLoader, exampleClass.getClassLoader());
+      String resourceName = AnExampleClass.class.getName().replace('.', '/') + ".class";
+
+      // kotlin-reflect reads its built-ins through Module.getResourceAsStream on JDK 9+.
+      try (InputStream stream = exampleClass.getModule().getResourceAsStream(resourceName)) {
+        assertNotNull(stream);
+      }
     }
   }
 
