@@ -49,7 +49,7 @@ public class ShadowAbsSpinner extends ShadowAdapterView {
    * broken behavior.
    */
   private static boolean useRealSpinnerSelection() {
-    return Boolean.getBoolean("robolectric.useRealSpinnerSelection");
+    return Boolean.parseBoolean(System.getProperty("robolectric.useRealSpinnerSelection", "true"));
   }
 
   // Non-implementation helper method
