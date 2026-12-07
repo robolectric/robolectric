@@ -10,6 +10,6 @@ public class ShadowBlockGuardOs {
   // override to avoid call to non-existent FileDescriptor.isSocket
   @Implementation
   protected void close(FileDescriptor fd) throws ErrnoException {
-    // ignore
+    ShadowLinux.closeSocketFd(fd);
   }
 }

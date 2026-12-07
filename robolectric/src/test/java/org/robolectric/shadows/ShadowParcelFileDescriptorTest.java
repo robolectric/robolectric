@@ -12,6 +12,9 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.io.Files;
@@ -313,6 +316,101 @@ public class ShadowParcelFileDescriptorTest {
   }
 
   @Test
+  public void testCreateSocketPair() throws IOException {
+    assumeNativeSocketsAvailable();
+    ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair();
+    try (ParcelFileDescriptor first = pair[0];
+        ParcelFileDescriptor second = pair[1];
+        FileInputStream firstInput = new FileInputStream(first.getFileDescriptor());
+        FileOutputStream firstOutput = new FileOutputStream(first.getFileDescriptor());
+        FileInputStream secondInput = new FileInputStream(second.getFileDescriptor());
+        FileOutputStream secondOutput = new FileOutputStream(second.getFileDescriptor())) {
+      assertThat(first.getFileDescriptor().valid()).isTrue();
+      assertThat(second.getFileDescriptor().valid()).isTrue();
+      assertThat(first.getFd()).isGreaterThan(0);
+      assertThat(second.getFd()).isGreaterThan(0);
+      assertThat(first.getStatSize()).isEqualTo(-1);
+
+      byte[] ping = new byte[] {1, 2, 3, 4};
+      firstOutput.write(ping);
+      byte[] receivedPing = new byte[ping.length];
+      assertThat(secondInput.read(receivedPing)).isEqualTo(ping.length);
+      assertThat(receivedPing).isEqualTo(ping);
+
+      byte[] pong = new byte[] {5, 6, 7};
+      secondOutput.write(pong);
+      byte[] receivedPong = new byte[pong.length];
+      assertThat(firstInput.read(receivedPong)).isEqualTo(pong.length);
+      assertThat(receivedPong).isEqualTo(pong);
+    }
+  }
+
+  @Test
+  public void testCreateSocketPair_closeOneSide_signalsEofToPeer() throws IOException {
+    assumeNativeSocketsAvailable();
+    ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair();
+    ParcelFileDescriptor first = pair[0];
+    ParcelFileDescriptor second = pair[1];
+    try (FileInputStream secondInput = new FileInputStream(second.getFileDescriptor())) {
+      first.close();
+      assertThat(first.getFileDescriptor().valid()).isFalse();
+      assertThat(secondInput.read()).isEqualTo(-1);
+    } finally {
+      second.close();
+    }
+  }
+
+  @Test
+  public void testCreateSocketPair_shutdownWrite_signalsEofToPeer() throws Exception {
+    assumeNativeSocketsAvailable();
+    ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair();
+    try (ParcelFileDescriptor first = pair[0];
+        ParcelFileDescriptor second = pair[1];
+        FileInputStream secondInput = new FileInputStream(second.getFileDescriptor())) {
+      Os.shutdown(first.getFileDescriptor(), OsConstants.SHUT_WR);
+      assertThat(secondInput.read()).isEqualTo(-1);
+    }
+  }
+
+  @Test
+  public void socketpair_seqpacket_preservesMessageBoundaries() throws Exception {
+    assumeNativeSocketsAvailable();
+    FileDescriptor first = new FileDescriptor();
+    FileDescriptor second = new FileDescriptor();
+    Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET, 0, first, second);
+    try (FileOutputStream firstOutput = new FileOutputStream(first);
+        FileInputStream secondInput = new FileInputStream(second)) {
+      firstOutput.write(new byte[] {1, 2, 3});
+      firstOutput.write(new byte[] {4, 5});
+      byte[] buffer = new byte[16];
+      // A stream socket would coalesce both writes into one 5-byte read.
+      assertThat(secondInput.read(buffer)).isEqualTo(3);
+      assertThat(secondInput.read(buffer)).isEqualTo(2);
+    }
+  }
+
+  @Test
+  public void socketpair_unsupportedDomain_throwsKernelErrno() {
+    assumeNativeSocketsAvailable();
+    ErrnoException e =
+        assertThrows(
+            ErrnoException.class,
+            () ->
+                Os.socketpair(
+                    /* domain= */ 12345,
+                    OsConstants.SOCK_STREAM,
+                    0,
+                    new FileDescriptor(),
+                    new FileDescriptor()));
+    assertThat(e.errno).isEqualTo(OsConstants.EAFNOSUPPORT);
+  }
+
+  @Test
+  public void shutdown_invalidFd_isNoOp() throws Exception {
+    Os.shutdown(new FileDescriptor(), OsConstants.SHUT_WR);
+  }
+
+  @Test
   public void testGetFd_canRead() throws IOException {
     assumeThat("Windows is an affront to decency.", File.separator, Matchers.equalTo("/"));
 
@@ -562,5 +660,11 @@ public class ShadowParcelFileDescriptorTest {
   private static long getCurrentFilePosition(FileDescriptor fd) throws IOException {
     FileInputStream is = new FileInputStream(fd);
     return is.getChannel().position();
+  }
+
+  /** Socket shadows call the host libc via the Foreign Function & Memory API (JDK 22+, Linux). */
+  private static void assumeNativeSocketsAvailable() {
+    assumeThat(System.getProperty("os.name"), Matchers.startsWith("Linux"));
+    assumeThat(Runtime.version().feature(), Matchers.greaterThanOrEqualTo(22));
   }
 }
