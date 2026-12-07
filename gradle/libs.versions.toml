@@ -111,7 +111,7 @@ snakeyaml = "2.7"
 # https://developer.android.com/jetpack/androidx/versions
 androidx-annotation = "1.11.0"
 androidx-appcompat = "1.8.0"
-androidx-biometric = "1.1.0"
+androidx-biometric = "1.4.0"
 androidx-constraintlayout = "2.2.2"
 androidx-core = "1.19.1"
 androidx-fragment = "1.9.1"
@@ -131,7 +131,7 @@ androidx-test-runner = "1.7.0"
 androidx-test-services = "1.6.0"
 
 # https://developer.android.com/jetpack/androidx/releases/compose
-androidx-compose-bom = "2026.11.01"
+androidx-compose-bom = "2026.12.00"
 
 # https://developers.google.com/android/guides/releases
 play-services-basement = "18.0.1"
