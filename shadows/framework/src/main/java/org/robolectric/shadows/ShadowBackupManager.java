@@ -19,6 +19,7 @@ import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ListMultimap;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,7 +44,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 @Implements(BackupManager.class)
 public class ShadowBackupManager {
 
-  private static BackupManagerServiceState serviceState = new BackupManagerServiceState();
+  private static volatile BackupManagerServiceState serviceState = new BackupManagerServiceState();
 
   @RealObject private BackupManager realBackupManager;
   private Context context;
@@ -277,7 +278,7 @@ public class ShadowBackupManager {
     boolean backupEnabled = true;
     boolean nullRestoreData;
     long lastRestoreToken = 0L;
-    final Map<String, Integer> dataChangedCount = new HashMap<>();
+    final Map<String, Integer> dataChangedCount = Collections.synchronizedMap(new HashMap<>());
     final ListMultimap<Long, RestoreData> restoreData = ArrayListMultimap.create();
     final ListMultimap<String, Long> restoredPackages = ArrayListMultimap.create();
 
