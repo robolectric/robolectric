@@ -13,6 +13,7 @@ import android.app.backup.BackupTransport;
 import android.app.backup.RestoreObserver;
 import android.app.backup.RestoreSession;
 import android.app.backup.RestoreSet;
+import android.content.Context;
 import android.os.UserHandle;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -22,6 +23,11 @@ import com.google.common.truth.Correspondence;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Test;
@@ -63,6 +69,48 @@ public class ShadowBackupManagerTest {
     ShadowBackupManager.reset();
     assertThat(shadowOf(backupManager).isDataChanged()).isFalse();
     assertThat(shadowOf(backupManager).getDataChangedCount()).isEqualTo(0);
+  }
+
+  @Test
+  public void dataChanged_concurrentCalls_isThreadSafe() throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    int rounds = 20;
+    int numThreads = 4;
+    int callsPerThread = 50;
+    ExecutorService executor = Executors.newFixedThreadPool(numThreads);
+    try {
+      for (int round = 0; round < rounds; round++) {
+        ShadowBackupManager.reset();
+        CountDownLatch readyLatch = new CountDownLatch(numThreads);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>(numThreads);
+        for (int t = 0; t < numThreads; t++) {
+          futures.add(
+              executor.submit(() -> {
+                readyLatch.countDown();
+                try {
+                  assertThat(startLatch.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new AssertionError(e);
+                }
+                for (int i = 0; i < callsPerThread; i++) {
+                  new BackupManager(context).dataChanged();
+                }
+              }));
+        }
+        assertThat(readyLatch.await(10, TimeUnit.SECONDS)).isTrue();
+        startLatch.countDown();
+        for (Future<?> future : futures) {
+          future.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(shadowOf(backupManager).isDataChanged()).isTrue();
+        assertThat(shadowOf(backupManager).getDataChangedCount())
+            .isEqualTo(numThreads * callsPerThread);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
