@@ -20,4 +20,12 @@ public interface FrameListener {
    * they should do processing work synchronously or asynchronously
    */
   void onFrame(Bitmap bitmap);
+
+  /**
+   * Returns whether this listener wants frames now. {@link ScreenUpdateHandler} takes no screenshot
+   * while no listener wants one.
+   */
+  default boolean isActive() {
+    return true;
+  }
 }
