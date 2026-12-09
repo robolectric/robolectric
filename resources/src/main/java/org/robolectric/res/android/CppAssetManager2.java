@@ -272,6 +272,9 @@ public class CppAssetManager2 {
     // The dynamic package ID map for the package from which this resource came from.
     DynamicRefTable dynamic_ref_table;
 
+    // The package that defines the selected entry.
+    LoadedPackage package_;
+
     // The string pool reference to the type's name. This uses a different string pool than
     // the global string pool, but this is hidden from the caller.
     StringPoolRef type_string_ref;
@@ -788,6 +791,7 @@ public class CppAssetManager2 {
     out_entry_.entry_string_ref =
         new StringPoolRef(best_package.GetKeyStringPool(), best_entry.getKeyIndex());
     out_entry_.dynamic_ref_table = package_group.dynamic_ref_table;
+    out_entry_.package_ = best_package;
     out_entry.set(out_entry_);
     return best_cookie;
   }
@@ -804,16 +808,12 @@ public class CppAssetManager2 {
       return false;
     }
 
-    final LoadedPackage package_ =
-        apk_assets_.get(cookie.intValue()).GetLoadedArsc().GetPackageById(get_package_id(resid));
-    if (package_ == null) {
-      return false;
-    }
-
-    out_name.package_ = package_.GetPackageName();
+    // Use the package FindEntry selected. GetPackageById takes the compile-time package ID, which
+    // differs from the runtime ID in `resid` for shared libraries.
+    FindEntryResult entry = entryRef.get();
+    out_name.package_ = entry.package_.GetPackageName();
     // out_name.package_len = out_name.package_.length();
 
-    FindEntryResult entry = entryRef.get();
     out_name.type = entry.type_string_ref.string();
     // out_name.type_len = out_name.type == null ? 0 : out_name.type.length();
     // out_name.type16 = null;
