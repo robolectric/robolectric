@@ -208,7 +208,8 @@ public final class Simulator {
   }
 
   private void startUi(int apiLevel, int width, int height) {
-    FrameListener swingFrameListener = new SwingFrameListener(headless, apiLevel, width, height);
+    SwingFrameListener swingFrameListener =
+        new SwingFrameListener(headless, apiLevel, width, height);
 
     ScreenRecorderFrameListener screenRecorderFrameListener = null;
     if (Boolean.parseBoolean(System.getProperty("robolectric.recordVideo", "false"))) {
@@ -218,8 +219,11 @@ public final class Simulator {
     }
     screenUpdateHandler =
         ScreenUpdateHandler.create(screenRecorderFrameListener, swingFrameListener);
-    if (screenUpdateHandler != null) {
-      screenUpdateHandler.requestStartUi();
+    ScreenUpdateHandler handler = screenUpdateHandler;
+    if (handler != null) {
+      // A headless simulator builds its panel when it is first asked for; send it the screen then.
+      swingFrameListener.setOnPanelCreated(() -> handler.requestFrameFor(swingFrameListener));
+      handler.requestStartUi();
     }
   }
 
