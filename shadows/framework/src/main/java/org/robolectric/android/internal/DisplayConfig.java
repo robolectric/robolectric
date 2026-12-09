@@ -3,11 +3,13 @@ package org.robolectric.android.internal;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.DisplayInfo;
+import android.view.RoundedCorners;
 import android.view.Surface;
 import java.util.Arrays;
 import java.util.Objects;
@@ -185,6 +187,9 @@ public final class DisplayConfig {
   /** The area of the display that is not functional for displaying content */
   public Object displayCutout;
 
+  /** The {@link RoundedCorners} if present, otherwise {@code null}. */
+  public Object roundedCorners;
+
   public DisplayConfig() {}
 
   public DisplayConfig(DisplayConfig other) {
@@ -234,6 +239,9 @@ public final class DisplayConfig {
     if (RuntimeEnvironment.getApiLevel() >= Q) {
       displayCutout = other.displayCutout;
     }
+    if (RuntimeEnvironment.getApiLevel() >= S) {
+      roundedCorners = other.roundedCorners;
+    }
   }
 
   @Override
@@ -273,6 +281,7 @@ public final class DisplayConfig {
         && Objects.equals(ownerPackageName, other.ownerPackageName)
         && removeMode == other.removeMode
         && Objects.equals(displayCutout, other.displayCutout)
+        && Objects.equals(roundedCorners, other.roundedCorners)
         && hdrSdrRatio == other.hdrSdrRatio;
   }
 
@@ -315,6 +324,7 @@ public final class DisplayConfig {
     ownerPackageName = other.ownerPackageName;
     removeMode = other.removeMode;
     displayCutout = other.displayCutout;
+    roundedCorners = other.roundedCorners;
   }
 
   public void copyTo(DisplayInfo other) {
@@ -357,6 +367,9 @@ public final class DisplayConfig {
     }
     if (RuntimeEnvironment.getApiLevel() >= Q) {
       other.displayCutout = (DisplayCutout) displayCutout;
+    }
+    if (RuntimeEnvironment.getApiLevel() >= S) {
+      other.roundedCorners = (RoundedCorners) roundedCorners;
     }
   }
 
@@ -428,6 +441,8 @@ public final class DisplayConfig {
     sb.append(removeMode);
     sb.append(", displayCutout ");
     sb.append(displayCutout);
+    sb.append(", roundedCorners ");
+    sb.append(roundedCorners);
     sb.append("}");
     return sb.toString();
   }

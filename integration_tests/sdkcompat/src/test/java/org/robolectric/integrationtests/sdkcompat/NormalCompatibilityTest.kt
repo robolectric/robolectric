@@ -21,6 +21,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.integrationtests.sdkcompat.MainActivity.CreationSource
 import org.robolectric.shadows.ShadowApplication
+import org.robolectric.shadows.ShadowDisplay
 import org.robolectric.testapp.TestActivity
 
 @RunWith(RobolectricTestRunner::class)
@@ -140,5 +141,13 @@ class NormalCompatibilityTest {
   fun `Retrieve PackageInstaller succeed`() {
     val packageInstaller = application.packageManager.packageInstaller
     assertThat(packageInstaller).isNotNull()
+  }
+
+  @Test
+  fun `Retrieve default Display and its shadow succeed`() {
+    val display = ShadowDisplay.getDefaultDisplay()
+    val shadowDisplay = Shadows.shadowOf(display)
+    shadowDisplay.setName("test")
+    assertThat(display.name).isEqualTo("test")
   }
 }

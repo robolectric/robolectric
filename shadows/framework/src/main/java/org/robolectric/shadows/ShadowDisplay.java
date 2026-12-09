@@ -10,7 +10,11 @@ import android.os.Build.VERSION_CODES;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Display.HdrCapabilities;
+import android.view.RoundedCorner;
+import android.view.RoundedCorners;
 import android.view.Surface;
+import com.google.common.base.Preconditions;
+import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Filter.Order;
@@ -303,6 +307,48 @@ public class ShadowDisplay {
 
     ShadowDisplayManager.changeDisplay(
         realObject.getDisplayId(), displayConfig -> displayConfig.displayCutout = displayCutout);
+  }
+
+  /**
+   * Sets a {@link RoundedCorner} for this display at the given {@code position}, or clears it if
+   * {@code roundedCorner} is {@code null}.
+   *
+   * @param position one of {@link RoundedCorner#POSITION_TOP_LEFT}, {@link
+   *     RoundedCorner#POSITION_TOP_RIGHT}, {@link RoundedCorner#POSITION_BOTTOM_RIGHT}, or {@link
+   *     RoundedCorner#POSITION_BOTTOM_LEFT}.
+   * @param roundedCorner the {@link RoundedCorner} to set, or {@code null} to clear the corner.
+   * @throws UnsupportedOperationException if the method is called below Android version S.
+   * @throws IllegalArgumentException if {@code position} is invalid, {@code roundedCorner} is not
+   *     an instance of {@link RoundedCorner}, or {@code roundedCorner}'s position does not match
+   *     {@code position}.
+   */
+  public void setRoundedCorner(int position, @Nullable Object roundedCorner) {
+    if (RuntimeEnvironment.getApiLevel() < VERSION_CODES.S) {
+      throw new UnsupportedOperationException("Rounded corners are not supported below Android S");
+    }
+    Preconditions.checkArgument(
+        position >= 0 && position < RoundedCorners.ROUNDED_CORNER_POSITION_LENGTH,
+        "Invalid rounded corner position: %s",
+        position);
+    Preconditions.checkArgument(
+        roundedCorner == null || roundedCorner instanceof RoundedCorner,
+        "roundedCorner must be an instance of android.view.RoundedCorner or null");
+    Preconditions.checkArgument(
+        roundedCorner == null || ((RoundedCorner) roundedCorner).getPosition() == position,
+        "roundedCorner position (%s) does not match position (%s)",
+        roundedCorner != null ? ((RoundedCorner) roundedCorner).getPosition() : null,
+        position);
+
+    ShadowDisplayManager.changeDisplay(
+        realObject.getDisplayId(),
+        displayConfig -> {
+          RoundedCorners roundedCorners =
+              displayConfig.roundedCorners != null
+                  ? new RoundedCorners((RoundedCorners) displayConfig.roundedCorners)
+                  : new RoundedCorners(RoundedCorners.NO_ROUNDED_CORNERS);
+          roundedCorners.setRoundedCorner(position, (RoundedCorner) roundedCorner);
+          displayConfig.roundedCorners = roundedCorners;
+        });
   }
 
   /** Reflector interface for {@link Display}'s internals. */
