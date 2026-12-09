@@ -14,6 +14,7 @@ import static android.os.PowerManager.LowPowerStandbyPortDescription.PROTOCOL_TC
 import static android.os.PowerManager.LowPowerStandbyPortDescription.PROTOCOL_UDP;
 import static com.google.common.truth.Truth.assertThat;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -30,6 +31,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableList;
 import com.google.common.truth.Correspondence;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -223,6 +226,90 @@ public class ShadowPowerManagerTest {
     powerManager.addThermalStatusListener(level -> listenerValue[0] = level);
     shadowOf(powerManager).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_MODERATE);
     assertThat(listenerValue[0]).isEqualTo(PowerManager.THERMAL_STATUS_MODERATE);
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void addThermalStatusListener_withExecutor_deliversCurrentStatusThroughExecutor() {
+    shadowOf(powerManager).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_LIGHT);
+    List<Runnable> pending = new ArrayList<>();
+    List<Integer> statuses = new ArrayList<>();
+
+    powerManager.addThermalStatusListener(pending::add, statuses::add);
+
+    assertThat(statuses).isEmpty();
+    pending.forEach(Runnable::run);
+    assertThat(statuses).containsExactly(PowerManager.THERMAL_STATUS_LIGHT);
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void addThermalStatusListener_withExecutor_dispatchesChangesThroughExecutor() {
+    List<Runnable> pending = new ArrayList<>();
+    List<Integer> statuses = new ArrayList<>();
+    powerManager.addThermalStatusListener(pending::add, statuses::add);
+    pending.forEach(Runnable::run);
+    pending.clear();
+
+    shadowOf(powerManager).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE);
+
+    assertThat(statuses).containsExactly(PowerManager.THERMAL_STATUS_NONE);
+    pending.forEach(Runnable::run);
+    assertThat(statuses)
+        .containsExactly(PowerManager.THERMAL_STATUS_NONE, PowerManager.THERMAL_STATUS_SEVERE)
+        .inOrder();
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void addThermalStatusListener_withExecutor_alreadyAdded_throws() {
+    PowerManager.OnThermalStatusChangedListener listener = status -> {};
+    powerManager.addThermalStatusListener(Runnable::run, listener);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> powerManager.addThermalStatusListener(Runnable::run, listener));
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void removeThermalStatusListener_withExecutor_stopsDispatch() {
+    List<Integer> statuses = new ArrayList<>();
+    PowerManager.OnThermalStatusChangedListener listener = statuses::add;
+    powerManager.addThermalStatusListener(Runnable::run, listener);
+
+    powerManager.removeThermalStatusListener(listener);
+    shadowOf(powerManager).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE);
+
+    assertThat(statuses).containsExactly(PowerManager.THERMAL_STATUS_NONE);
+    assertThat(shadowOf(powerManager).getThermalStatusListeners()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = Q)
+  public void removeThermalStatusListener_withoutExecutor_stopsDispatch() {
+    List<Integer> statuses = new ArrayList<>();
+    PowerManager.OnThermalStatusChangedListener listener = statuses::add;
+    powerManager.addThermalStatusListener(listener);
+
+    powerManager.removeThermalStatusListener(listener);
+    shadowOf(powerManager).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE);
+
+    assertThat(statuses).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = R)
+  public void getThermalHeadroom_defaultsToNaN() {
+    assertThat(powerManager.getThermalHeadroom(10)).isNaN();
+  }
+
+  @Test
+  @Config(minSdk = R)
+  public void getThermalHeadroom_returnsSetValue() {
+    shadowOf(powerManager).setThermalHeadroom(0.75f);
+
+    assertThat(powerManager.getThermalHeadroom(10)).isEqualTo(0.75f);
   }
 
   @Test
