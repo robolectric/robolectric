@@ -79,6 +79,8 @@
               android:theme="@style/Theme.AnotherTheme"/>
 
     <activity android:name="org.robolectric.shadows.ShadowActivityTest$ParentActivity"/>
+    <activity android:name="org.robolectric.shadows.ShadowActivityTest$PortraitActivity"
+              android:screenOrientation="portrait"/>
     <activity android:name="org.robolectric.shadows.ShadowActivityTest$ChildActivity"
               android:parentActivityName="org.robolectric.shadows.ShadowActivityTest$ParentActivity"/>
 

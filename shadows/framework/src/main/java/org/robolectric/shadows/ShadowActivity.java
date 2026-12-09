@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.Q;
@@ -30,6 +31,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.content.LocusId;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.content.res.Configuration;
@@ -87,12 +89,23 @@ import org.robolectric.util.reflector.WithType;
 @Implements(Activity.class)
 public class ShadowActivity extends ShadowContextThemeWrapper {
 
+  // WindowManager.LARGE_SCREEN_SMALLEST_SCREEN_WIDTH_DP, which is hidden.
+  private static final int LARGE_SCREEN_SMALLEST_SCREEN_WIDTH_DP = 600;
+  // WindowManager.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY, which is hidden.
+  private static final String PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY =
+      "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY";
+
   @RealObject protected Activity realActivity;
 
   private int resultCode;
   private Intent resultIntent;
   private Activity parent;
-  private int requestedOrientation = -1;
+  // The manifest's android:screenOrientation, read when the activity is attached.
+  private int manifestOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+  // What this instance passed to setRequestedOrientation, or null if it has not called it.
+  @Nullable private Integer requestedOrientation;
+  // What an earlier instance of this activity requested, kept across recreate, or null.
+  @Nullable private Integer retainedOrientation;
   private View currentFocus;
   private Integer lastShownDialogId = null;
   private int pendingTransitionEnterAnimResId = -1;
@@ -255,6 +268,9 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     if (theme != 0) {
       realActivity.setTheme(theme);
     }
+
+    // As on a device, where ActivityRecord starts from ActivityInfo.screenOrientation.
+    manifestOrientation = activityInfo.screenOrientation;
   }
 
   /**
@@ -481,12 +497,115 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     }
   }
 
+  /**
+   * Keeps the orientation that {@code previous} requested with {@link
+   * Activity#setRequestedOrientation(int)}, as a device does when it relaunches an activity for a
+   * configuration change or {@link Activity#recreate()}: the request belongs to the activity's
+   * {@code ActivityRecord}, which the new instance shares.
+   *
+   * <p>{@link org.robolectric.android.controller.ActivityController} calls this when it recreates
+   * an activity.
+   */
+  public void retainRequestedOrientation(Activity previous) {
+    ShadowActivity previousShadow = Shadow.extract(previous);
+    Integer previousRequest =
+        previousShadow.requestedOrientation != null
+            ? previousShadow.requestedOrientation
+            : previousShadow.retainedOrientation;
+    if (previousRequest != null) {
+      retainedOrientation = previousRequest;
+    }
+  }
+
   @Implementation
   protected int getRequestedOrientation() {
     if (getParent() != null) {
       return getParent().getRequestedOrientation();
-    } else {
-      return this.requestedOrientation;
+    }
+    // Activity#getRequestedOrientation answers from mLastRequestedOrientation once this instance
+    // has called setRequestedOrientation, without asking the system.
+    if (requestedOrientation != null) {
+      return requestedOrientation;
+    }
+    // Otherwise it asks ActivityClientController#getRequestedOrientation, which returns
+    // ActivityRecord#getOverrideOrientation: the stored request, or UNSPECIFIED when the activity
+    // is universal-resizable and the stored request is a fixed orientation.
+    int stored = retainedOrientation != null ? retainedOrientation : manifestOrientation;
+    return isRestrictedFixedOrientation(stored)
+        ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        : stored;
+  }
+
+  /**
+   * Mirrors {@code ActivityRecord#isRestrictedFixedOrientation} and {@code
+   * ActivityRecord#isUniversalResizeable}: from Android 16, an app that targets SDK 36 or higher
+   * has its fixed orientation ignored on a large screen (smallest width of at least 600dp), unless
+   * it is a game or opts out with {@code
+   * android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY}. The opt-out stops working on
+   * Android 17 for an app that targets SDK 37 or higher.
+   *
+   * <p>This models only that default rule, not the device-config settings, per-app overrides or
+   * user aspect-ratio settings that can change it on a device.
+   */
+  private boolean isRestrictedFixedOrientation(int orientation) {
+    int apiLevel = RuntimeEnvironment.getApiLevel();
+    if (apiLevel < BAKLAVA
+        || orientation == ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        || !isFixedOrientation(orientation)) {
+      return false;
+    }
+    ApplicationInfo applicationInfo = realActivity.getApplicationInfo();
+    // UNIVERSAL_RESIZABLE_BY_DEFAULT is enabled after VANILLA_ICE_CREAM.
+    if (applicationInfo.targetSdkVersion <= VANILLA_ICE_CREAM
+        || applicationInfo.category == ApplicationInfo.CATEGORY_GAME
+        || realActivity.getResources().getConfiguration().smallestScreenWidthDp
+            < LARGE_SCREEN_SMALLEST_SCREEN_WIDTH_DP) {
+      return false;
+    }
+    // AppCompatResizeOverrides: DISABLE_OPT_OUT_UNIVERSAL_RESIZABLE_BY_DEFAULT is enabled after
+    // BAKLAVA on Android 17.
+    boolean optOutDisabled = apiLevel > BAKLAVA && applicationInfo.targetSdkVersion > BAKLAVA;
+    return optOutDisabled || !allowsRestrictedResizability();
+  }
+
+  /** Same as the hidden {@code ActivityInfo#isFixedOrientation}. */
+  private static boolean isFixedOrientation(int orientation) {
+    switch (orientation) {
+      case ActivityInfo.SCREEN_ORIENTATION_LOCKED:
+      case ActivityInfo.SCREEN_ORIENTATION_NOSENSOR:
+      case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+      case ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+      case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+      case ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:
+      case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+      case ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+      case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+      case ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Whether the app or this activity declares the restricted-resizability opt-out as true. */
+  private boolean allowsRestrictedResizability() {
+    PackageManager packageManager = realActivity.getPackageManager();
+    try {
+      if (packageManager
+          .getProperty(PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY, realActivity.getPackageName())
+          .getBoolean()) {
+        return true;
+      }
+    } catch (NameNotFoundException e) {
+      // Not declared at application level.
+    }
+    try {
+      return packageManager
+          .getProperty(
+              PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY, realActivity.getComponentName())
+          .getBoolean();
+    } catch (NameNotFoundException e) {
+      return false;
     }
   }
 

@@ -7,6 +7,7 @@ import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static android.os.Looper.getMainLooper;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
@@ -47,6 +48,8 @@ import android.content.IntentSender;
 import android.content.LocusId;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -82,6 +85,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -1088,6 +1092,185 @@ public class ShadowActivityTest {
     activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
     assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.getRequestedOrientation());
   }
+
+  @Test
+  public void getRequestedOrientation_startsFromManifest() {
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  public void setRequestedOrientation_overridesManifest() {
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+  }
+
+  @Test
+  public void recreate_keepsRequestedOrientation() {
+    ActivityController<PortraitActivity> controller = buildActivity(PortraitActivity.class).setup();
+    controller.get().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+
+    controller.recreate();
+
+    assertThat(controller.get().getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+  }
+
+  @Test
+  public void recreate_withoutRequest_keepsManifestOrientation() {
+    ActivityController<PortraitActivity> controller = buildActivity(PortraitActivity.class).setup();
+
+    controller.recreate();
+
+    assertThat(controller.get().getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  public void configurationChange_keepsRequestedOrientation() {
+    ActivityController<PortraitActivity> controller = buildActivity(PortraitActivity.class).setup();
+    PortraitActivity original = controller.get();
+    original.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    Configuration configuration = new Configuration(original.getResources().getConfiguration());
+    configuration.orientation =
+        configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            ? Configuration.ORIENTATION_PORTRAIT
+            : Configuration.ORIENTATION_LANDSCAPE;
+
+    controller.configurationChange(configuration);
+
+    assertThat(controller.get()).isNotSameInstanceAs(original);
+    assertThat(controller.get().getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+  }
+
+  private static final String LARGE_SCREEN = "sw800dp-w1280dp-h800dp";
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_targetSdk36_ignoresManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void setRequestedOrientation_largeScreen_targetSdk36_returnedUntilRecreate() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+    ActivityController<PortraitActivity> controller = buildActivity(PortraitActivity.class).setup();
+
+    controller.get().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+
+    assertThat(controller.get().getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    controller.recreate();
+    assertThat(controller.get().getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_targetSdk35_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = VANILLA_ICE_CREAM;
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(sdk = VANILLA_ICE_CREAM, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_sdk35_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = "sw411dp-w411dp-h891dp")
+  public void getRequestedOrientation_phone_targetSdk36_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_game_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+    getApplication().getApplicationInfo().category = ApplicationInfo.CATEGORY_GAME;
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_optOut_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+    addAllowRestrictedResizability(null);
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_activityOptOut_keepsManifest() {
+    getApplication().getApplicationInfo().targetSdkVersion = BAKLAVA;
+    addAllowRestrictedResizability(PortraitActivity.class.getName());
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+  }
+
+  @Test
+  @Config(minSdk = CINNAMON_BUN, qualifiers = LARGE_SCREEN)
+  public void getRequestedOrientation_largeScreen_targetSdk37_ignoresOptOut() {
+    getApplication().getApplicationInfo().targetSdkVersion = CINNAMON_BUN;
+    addAllowRestrictedResizability(null);
+
+    Activity activity = setupActivity(PortraitActivity.class);
+
+    assertThat(activity.getRequestedOrientation())
+        .isEqualTo(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+  }
+
+  private static void addAllowRestrictedResizability(@Nullable String className) {
+    ShadowPackageManager shadowPackageManager = shadowOf(getApplication().getPackageManager());
+    shadowPackageManager.addProperty(
+        new PackageManager.Property(
+            "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY",
+            true,
+            getApplication().getPackageName(),
+            className));
+  }
+
+  /** Declared in the test manifest with {@code android:screenOrientation="portrait"}. */
+  public static final class PortraitActivity extends Activity {}
 
   @Test
   public void getAndSetRequestedOrientation_shouldDelegateToParentIfPresent() {
