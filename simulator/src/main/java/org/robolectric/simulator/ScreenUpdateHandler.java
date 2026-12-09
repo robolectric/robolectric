@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewTreeObserver.OnDrawListener;
 import android.view.inspector.WindowInspector;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.FormatMethod;
 import java.util.List;
@@ -45,6 +46,7 @@ public class ScreenUpdateHandler extends Handler
   private final ImmutableList<FrameListener> frameListeners;
 
   private long lastCaptureTime = -1;
+  private int screenshotCount;
 
   private ScreenUpdateHandler(ImmutableList<FrameListener> frameListeners) {
     super(Looper.getMainLooper());
@@ -126,6 +128,25 @@ public class ScreenUpdateHandler extends Handler
     }
   }
 
+  /**
+   * Sends {@code frameListener} the current screen, from the main looper. A listener that starts
+   * wanting frames after the screen was drawn, such as a headless simulator's panel built on
+   * request, calls this so that it does not wait for the next draw.
+   */
+  public void requestFrameFor(FrameListener frameListener) {
+    post(() -> {
+      if (frameListener.isActive()) {
+        frameListener.onFrame(takeScreenshot());
+      }
+    });
+  }
+
+  /** Returns how many screenshots this handler has taken. */
+  @VisibleForTesting
+  int getScreenshotCount() {
+    return screenshotCount;
+  }
+
   private void captureScreen() {
     // We don't want to capture the screen unnecessarily, such as in cases where a draw for
     // multiple windows has occurred on the same frame
@@ -136,11 +157,18 @@ public class ScreenUpdateHandler extends Handler
     // b. draws can only occur at the start of a vsync frame aka at a specific SystemClock time
     // c. capture screens are scheduled asynchronously on the main thread. Thus this code can
     //    only run when all draws for all windows are complete
-    if (SystemClock.uptimeMillis() > lastCaptureTime) {
+    //
+    // No screenshot is taken while no listener wants frames, such as a headless simulator whose
+    // panel nobody has asked for.
+    ImmutableList<FrameListener> activeListeners =
+        frameListeners.stream().filter(FrameListener::isActive).collect(toImmutableList());
+    if (activeListeners.isEmpty()) {
+      log("no active frame listeners, skipping captureScreen");
+    } else if (SystemClock.uptimeMillis() > lastCaptureTime) {
       log("captureScreen");
       lastCaptureTime = SystemClock.uptimeMillis();
       final Bitmap bitmap = takeScreenshot();
-      ListIterator<FrameListener> listenerIterator = frameListeners.listIterator();
+      ListIterator<FrameListener> listenerIterator = activeListeners.listIterator();
       while (listenerIterator.hasNext()) {
         FrameListener frameListener = listenerIterator.next();
         // only copy the bitmap if necessary. If this is the last frameListener in the list, use
@@ -154,6 +182,7 @@ public class ScreenUpdateHandler extends Handler
   }
 
   private Bitmap takeScreenshot() {
+    screenshotCount++;
     return PerfStatsCollector.getInstance()
         .measure(
             "ScreenUpdateHandler-takeScreenshot",
