@@ -1,5 +1,6 @@
 package org.robolectric.junit.platform;
 
+import com.google.common.annotations.Beta;
 import java.util.Optional;
 import org.junit.platform.engine.EngineDiscoveryRequest;
 import org.junit.platform.engine.EngineExecutionListener;
@@ -27,6 +28,7 @@ import org.robolectric.junit.platform.internal.Selection;
  * <p>The engine is registered with {@link java.util.ServiceLoader}, so it is found by any JUnit
  * Platform launcher (Gradle, Maven Surefire, IDEs) once it is on the test runtime classpath.
  */
+@Beta
 public final class RobolectricTestEngine implements TestEngine {
   /** The ID of this engine. */
   public static final String ENGINE_ID = "robolectric";

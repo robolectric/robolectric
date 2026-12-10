@@ -1,5 +1,6 @@
 package org.robolectric.junit.jupiter;
 
+import com.google.common.annotations.Beta;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Field;
@@ -52,6 +53,7 @@ import org.robolectric.pluginapi.config.ConfigurationStrategy.Configuration;
  * {@code @Config} applies from the top-level test class and the test method; {@code @Config} on
  * {@code @Nested} classes is not supported yet.
  */
+@Beta
 public class RobolectricExtension
     implements BeforeAllCallback,
         TestInstancePreConstructCallback,
