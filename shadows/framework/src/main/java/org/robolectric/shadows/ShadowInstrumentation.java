@@ -5,6 +5,7 @@ import static android.content.pm.PackageManager.PERMISSION_DENIED;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.util.Objects.requireNonNull;
@@ -19,12 +20,16 @@ import android.app.UiAutomation;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.Intent.FilterComparison;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,6 +38,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.UserHandle;
 import android.text.TextUtils;
+import android.util.Log;
 import com.google.auto.value.AutoValue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
@@ -49,9 +55,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
@@ -70,6 +78,14 @@ import org.robolectric.util.reflector.WithType;
 
 @Implements(Instrumentation.class)
 public class ShadowInstrumentation {
+
+  private static final String TAG = "ShadowInstrumentation";
+  private static final int ACCESS_URI_MODE_FLAGS =
+      Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+  private static final int ALLOWED_URI_MODE_FLAGS =
+      ACCESS_URI_MODE_FLAGS
+          | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+          | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION;
 
   @RealObject protected Instrumentation realObject;
 
@@ -97,6 +113,8 @@ public class ShadowInstrumentation {
   // map of PermissionKey to granted permissions
   private final Map<PermissionKey, Set<String>> grantedPermissionsMap =
       Collections.synchronizedMap(new HashMap<>());
+
+  private final List<UriGrant> grantedUriPermissions = new CopyOnWriteArrayList<>();
   private boolean unbindServiceShouldThrowIllegalArgument = false;
   private SecurityException exceptionForBindService = null;
   private boolean bindServiceCallsOnServiceConnectedInline;
@@ -1055,6 +1073,129 @@ public class ShadowInstrumentation {
     }
   }
 
+  void grantUriPermission(Context context, String toPackage, Uri uri, int modeFlags) {
+    checkArgument(toPackage != null, "null target");
+    checkArgument(
+        (modeFlags & ~ALLOWED_URI_MODE_FLAGS) == 0,
+        "Requested flags 0x%s, but only 0x%s are allowed",
+        Integer.toHexString(modeFlags),
+        Integer.toHexString(ALLOWED_URI_MODE_FLAGS));
+    // Matches UriGrantsManagerService.checkGrantUriPermissionFromIntentUnlocked, which silently
+    // ignores null URIs, non-content:// URIs, and modeFlags without read/write access bits.
+    if (uri == null) {
+      Log.w(TAG, "grantUriPermission: null uri");
+      return;
+    }
+    int accessFlags = modeFlags & ACCESS_URI_MODE_FLAGS;
+    if (accessFlags == 0) {
+      Log.w(TAG, "grantUriPermission: invalid modeFlags " + modeFlags);
+      return;
+    }
+    if (!Objects.equals(uri.getScheme(), ContentResolver.SCHEME_CONTENT)) {
+      Log.w(TAG, "grantUriPermission: non-content URI " + uri);
+      return;
+    }
+    int targetUid;
+    try {
+      targetUid = context.getPackageManager().getPackageUid(toPackage, 0);
+    } catch (NameNotFoundException e) {
+      Log.w(TAG, "grantUriPermission: unknown target package " + toPackage, e);
+      return;
+    }
+    int sourceUserId = ContentProvider.getUserIdFromUri(uri, context.getUserId());
+    Uri normalizedUri = ContentProvider.getUriWithoutUserId(uri);
+    int persistableAccessFlags =
+        (modeFlags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 ? accessFlags : 0;
+    boolean isPrefix = (modeFlags & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION) != 0;
+    synchronized (grantedUriPermissions) {
+      List<UriGrant> matches =
+          findMatchingUriGrants(grant ->
+              grant.matchesGrant(targetUid, toPackage, sourceUserId, normalizedUri, isPrefix));
+      if (matches.isEmpty()) {
+        grantedUriPermissions.add(
+            new UriGrant(
+                targetUid,
+                toPackage,
+                sourceUserId,
+                normalizedUri,
+                isPrefix,
+                accessFlags,
+                persistableAccessFlags));
+      } else {
+        matches.get(0).addFlags(accessFlags, persistableAccessFlags);
+      }
+    }
+  }
+
+  void revokeUriPermission(Context context, @Nullable String toPackage, Uri uri, int modeFlags) {
+    int accessFlags = modeFlags & ACCESS_URI_MODE_FLAGS;
+    if (uri == null || accessFlags == 0) {
+      Log.w(
+          TAG,
+          "revokeUriPermission: ignoring revoke for pkg="
+              + toPackage
+              + ", uri="
+              + uri
+              + ", modeFlags=0x"
+              + Integer.toHexString(modeFlags));
+      return;
+    }
+    int sourceUserId = ContentProvider.getUserIdFromUri(uri, context.getUserId());
+    Uri normalizedUri = ContentProvider.getUriWithoutUserId(uri);
+    synchronized (grantedUriPermissions) {
+      for (UriGrant grant :
+          findMatchingUriGrants(
+              grant -> grant.matchesRevoke(toPackage, sourceUserId, normalizedUri))) {
+        grant.removeFlags(accessFlags);
+      }
+    }
+  }
+
+  int checkUriPermission(Context context, Uri uri, int pid, int uid, int modeFlags) {
+    if (uid == Process.ROOT_UID) {
+      return PERMISSION_GRANTED;
+    }
+    int requiredFlags = modeFlags & ACCESS_URI_MODE_FLAGS;
+    if (uri == null || requiredFlags == 0) {
+      Log.w(
+          TAG,
+          "checkUriPermission: returning PERMISSION_DENIED for uri="
+              + uri
+              + ", modeFlags=0x"
+              + Integer.toHexString(modeFlags));
+      return PERMISSION_DENIED;
+    }
+    boolean requirePersistable = (modeFlags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0;
+    int sourceUserId = ContentProvider.getUserIdFromUri(uri, context.getUserId());
+    Uri normalizedUri = ContentProvider.getUriWithoutUserId(uri);
+    for (UriGrant grant : grantedUriPermissions) {
+      if (grant.matchesCheck(uid, sourceUserId, normalizedUri)
+          && grant.hasFlags(requiredFlags, requirePersistable)) {
+        return PERMISSION_GRANTED;
+      }
+    }
+    return PERMISSION_DENIED;
+  }
+
+  int[] checkUriPermissions(Context context, List<Uri> uris, int pid, int uid, int modeFlags) {
+    requireNonNull(uris, "uris must not be null");
+    int[] results = new int[uris.size()];
+    for (int i = 0; i < uris.size(); i++) {
+      results[i] = checkUriPermission(context, uris.get(i), pid, uid, modeFlags);
+    }
+    return results;
+  }
+
+  private List<UriGrant> findMatchingUriGrants(Predicate<UriGrant> predicate) {
+    List<UriGrant> matches = new ArrayList<>();
+    for (UriGrant grant : grantedUriPermissions) {
+      if (predicate.test(grant)) {
+        matches.add(grant);
+      }
+    }
+    return matches;
+  }
+
   private Handler getMainHandler(Context context) {
     if (mainHandler == null) {
       mainHandler = new Handler(context.getMainLooper());
@@ -1214,6 +1355,83 @@ public class ShadowInstrumentation {
 
     static PermissionKey create(int deviceId, int pid, int uid) {
       return new AutoValue_ShadowInstrumentation_PermissionKey(deviceId, pid, uid);
+    }
+  }
+
+  private static final class UriGrant {
+    final int targetUid;
+    final String targetPkg;
+    final int sourceUserId;
+    final Uri uri;
+
+    /**
+     * Whether this grant was created with {@link Intent#FLAG_GRANT_PREFIX_URI_PERMISSION}, allowing
+     * access to any URI whose path has {@link #uri} as a segment prefix.
+     */
+    final boolean isPrefix;
+
+    @GuardedBy("this")
+    private int modeFlags;
+
+    @GuardedBy("this")
+    private int persistableFlags;
+
+    UriGrant(
+        int targetUid,
+        String targetPkg,
+        int sourceUserId,
+        Uri uri,
+        boolean isPrefix,
+        int modeFlags,
+        int persistableFlags) {
+      this.targetUid = targetUid;
+      this.targetPkg = targetPkg;
+      this.sourceUserId = sourceUserId;
+      this.uri = uri;
+      this.isPrefix = isPrefix;
+      this.modeFlags = modeFlags;
+      this.persistableFlags = persistableFlags;
+    }
+
+    synchronized void addFlags(int flags, int persistableAccessFlags) {
+      modeFlags |= flags;
+      if (persistableAccessFlags != 0) {
+        persistableFlags |= persistableAccessFlags;
+      }
+    }
+
+    synchronized void removeFlags(int flags) {
+      modeFlags &= ~flags;
+      persistableFlags &= ~flags;
+    }
+
+    synchronized boolean hasFlags(int flags, boolean requirePersistable) {
+      return (modeFlags & flags) == flags
+          && (!requirePersistable || (persistableFlags & flags) == flags);
+    }
+
+    boolean matchesGrant(int uid, String pkg, int sourceUserId, Uri candidateUri, boolean prefix) {
+      return targetUid == uid
+          && targetPkg.equals(pkg)
+          && this.sourceUserId == sourceUserId
+          && isPrefix == prefix
+          && matchesUri(uri, candidateUri, /* allowPrefix= */ false);
+    }
+
+    boolean matchesRevoke(@Nullable String pkg, int sourceUserId, Uri revokedUri) {
+      return (pkg == null || targetPkg.equals(pkg))
+          && this.sourceUserId == sourceUserId
+          && matchesUri(uri, revokedUri, /* allowPrefix= */ true);
+    }
+
+    boolean matchesCheck(int uid, int sourceUserId, Uri checkedUri) {
+      return targetUid == uid
+          && this.sourceUserId == sourceUserId
+          && matchesUri(checkedUri, uri, /* allowPrefix= */ isPrefix);
+    }
+
+    private static boolean matchesUri(Uri targetUri, Uri baseUri, boolean allowPrefix) {
+      return allowPrefix ? targetUri.isPathPrefixMatch(baseUri) : targetUri.equals(baseUri);
     }
   }
 }

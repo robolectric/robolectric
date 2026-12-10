@@ -3,6 +3,7 @@ package org.robolectric.shadows;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static org.robolectric.shadow.api.Shadow.directlyOn;
@@ -27,6 +28,7 @@ import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteCantOpenDatabaseException;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabase.CursorFactory;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.FileUtils;
@@ -42,6 +44,7 @@ import java.io.FileOutputStream;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -307,6 +310,38 @@ public class ShadowContextImpl {
       deviceId = realContextImpl.getDeviceId();
     }
     return getShadowInstrumentation().checkPermission(permission, pid, uid, deviceId);
+  }
+
+  @Implementation
+  protected void grantUriPermission(String toPackage, Uri uri, int modeFlags) {
+    getShadowInstrumentation().grantUriPermission(realContextImpl, toPackage, uri, modeFlags);
+  }
+
+  @Implementation
+  protected void revokeUriPermission(Uri uri, int modeFlags) {
+    getShadowInstrumentation()
+        .revokeUriPermission(realContextImpl, /* toPackage= */ null, uri, modeFlags);
+  }
+
+  @Implementation(minSdk = O)
+  protected void revokeUriPermission(String toPackage, Uri uri, int modeFlags) {
+    getShadowInstrumentation().revokeUriPermission(realContextImpl, toPackage, uri, modeFlags);
+  }
+
+  @Implementation
+  protected int checkUriPermission(Uri uri, int pid, int uid, int modeFlags) {
+    return getShadowInstrumentation().checkUriPermission(realContextImpl, uri, pid, uid, modeFlags);
+  }
+
+  @Implementation
+  protected int checkUriPermission(Uri uri, int pid, int uid, int modeFlags, IBinder callerToken) {
+    return checkUriPermission(uri, pid, uid, modeFlags);
+  }
+
+  @Implementation(minSdk = S)
+  protected int[] checkUriPermissions(List<Uri> uris, int pid, int uid, int modeFlags) {
+    return getShadowInstrumentation()
+        .checkUriPermissions(realContextImpl, uris, pid, uid, modeFlags);
   }
 
   @Implementation

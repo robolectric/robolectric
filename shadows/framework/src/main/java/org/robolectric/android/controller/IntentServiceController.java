@@ -49,6 +49,7 @@ public class IntentServiceController<T extends IntentService>
         from(IBinder.class, null),
         from(Application.class, RuntimeEnvironment.getApplication()),
         from(Object.class, null));
+    grantUriPermissionFromIntent(getIntent());
 
     attached = true;
     return this;

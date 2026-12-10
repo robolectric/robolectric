@@ -18,6 +18,7 @@ import android.app.Application;
 import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -25,7 +26,9 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.LocaleList;
+import android.os.Process;
 import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import androidx.test.core.app.ApplicationProvider;
@@ -36,6 +39,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -93,6 +97,7 @@ import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.shadows.ShadowLog;
 import org.robolectric.shadows.ShadowLog.LogItem;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowProcess;
 import org.robolectric.shadows.testing.TestContentProvider1;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -791,6 +796,28 @@ public class AndroidTestEnvironmentTest {
     assertThat(getExternalImageCount(context)).isEqualTo(0);
     bootstrapWrapper.resetState();
     assertThat(getExternalImageCount(context)).isEqualTo(-1);
+  }
+
+  @Config(minSdk = Q)
+  @Test
+  public void fakeMediaProvider_isExportedAcrossProcessUidChanges() throws Exception {
+    bootstrapWrapper.callSetUpApplicationState();
+    Context context = ApplicationProvider.getApplicationContext();
+    ContentResolver resolver = context.getContentResolver();
+    ShadowProcess.setUid(Process.myUid() + 1);
+    try {
+      ContentValues values = new ContentValues();
+      values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+      values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/test");
+      values.put(MediaStore.Images.Media.IS_PENDING, 1);
+      Uri imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+      assertThat(imageUri).isNotNull();
+      try (OutputStream outputStream = resolver.openOutputStream(imageUri)) {
+        assertThat(outputStream).isNotNull();
+      }
+    } finally {
+      ShadowProcess.reset();
+    }
   }
 
   @Config(minSdk = VANILLA_ICE_CREAM)

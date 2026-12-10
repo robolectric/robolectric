@@ -1,5 +1,7 @@
 package org.robolectric.android.controller;
 
+import static android.content.pm.PackageManager.PERMISSION_DENIED;
+import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
@@ -17,15 +19,18 @@ import android.app.ActivityOptions;
 import android.app.Dialog;
 import android.app.Fragment;
 import android.app.WindowConfiguration;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import android.util.Log;
 import android.view.ContextThemeWrapper;
 import android.view.View;
@@ -1117,6 +1122,89 @@ public class ActivityControllerTest {
     private void transcribeWhilePaused(final String event) {
       runOnUiThread(() -> transcript.add(event));
     }
+  }
+
+  @Test
+  public void launch_grantsUriPermissionsFromIntentDataAndClipData() {
+    Uri dataUri = Uri.parse("content://com.example.provider/doc/1");
+    Uri clipUri = Uri.parse("content://com.example.provider/doc/2");
+    Uri nestedClipUri = Uri.parse("content://com.example.provider/doc/3");
+    Uri unrelatedUri = Uri.parse("content://com.example.provider/doc/other");
+
+    Intent launchIntent =
+        new Intent(Intent.ACTION_VIEW, dataUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    ClipData clipData = ClipData.newRawUri("clip", clipUri);
+    clipData.addItem(new ClipData.Item(new Intent(Intent.ACTION_VIEW, nestedClipUri)));
+    launchIntent.setClipData(clipData);
+
+    MyActivity activity = Robolectric.buildActivity(MyActivity.class, launchIntent).setup().get();
+
+    assertThat(
+            activity.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            activity.checkUriPermission(
+                clipUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            activity.checkUriPermission(
+                nestedClipUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            activity.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            activity.checkUriPermission(
+                unrelatedUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void newIntent_grantsUriPermissionsFromIntent() {
+    Uri newIntentUri = Uri.parse("content://com.example.provider/doc/4");
+    ActivityController<MyActivity> activityController =
+        Robolectric.buildActivity(MyActivity.class).setup();
+    MyActivity activity = activityController.get();
+
+    activityController.newIntent(
+        new Intent(Intent.ACTION_VIEW, newIntentUri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+
+    assertThat(
+            activity.checkUriPermission(
+                newIntentUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            activity.checkUriPermission(
+                newIntentUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void launch_withoutGrantFlags_doesNotGrantUriPermission() {
+    Uri dataUri = Uri.parse("content://com.example.provider/doc/ungranted");
+    Intent launchIntent = new Intent(Intent.ACTION_VIEW, dataUri);
+
+    MyActivity activity = Robolectric.buildActivity(MyActivity.class, launchIntent).setup().get();
+
+    assertThat(
+            activity.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
   }
 
   public static class ConfigAwareActivity extends MyActivity {

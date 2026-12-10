@@ -48,6 +48,7 @@ public class ServiceController<T extends Service>
         from(IBinder.class, null),
         from(Application.class, RuntimeEnvironment.getApplication()),
         from(Object.class, null));
+    grantUriPermissionFromIntent(getIntent());
 
     attached = true;
     return this;
@@ -102,6 +103,7 @@ public class ServiceController<T extends Service>
   @Deprecated
   public ServiceController<T> withIntent(Intent intent) {
     this.intent = intent;
+    grantUriPermissionFromIntent(intent);
     return this;
   }
 }
