@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static android.content.Context.TELEPHONY_SERVICE;
 import static android.os.Build.VERSION_CODES.BASE;
+import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -52,6 +53,7 @@ import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.DeadObjectException;
@@ -650,6 +652,72 @@ public class ShadowTelephonyManagerTest {
     shadowOf(telephonyManager).setCallState(CALL_STATE_OFFHOOK, "911");
     assertEquals(CALL_STATE_OFFHOOK, telephonyManager.getCallState());
     verify(listener).onCallStateChanged(CALL_STATE_OFFHOOK, null);
+  }
+
+  @Test
+  public void setCallState_isSeenByOtherContextsManagers() {
+    TelephonyManager otherManager =
+        getApplication()
+            .createConfigurationContext(new Configuration())
+            .getSystemService(TelephonyManager.class);
+    assertThat(otherManager).isNotSameInstanceAs(telephonyManager);
+    PhoneStateListener listener = mock(PhoneStateListener.class);
+    otherManager.listen(listener, LISTEN_CALL_STATE);
+
+    shadowOf(telephonyManager).setCallState(CALL_STATE_RINGING, "911");
+
+    assertEquals(CALL_STATE_RINGING, otherManager.getCallState());
+    verify(listener).onCallStateChanged(CALL_STATE_RINGING, "911");
+  }
+
+  @Test
+  public void setLine1Number_isSeenByOtherContextsManagers() {
+    TelephonyManager otherManager =
+        getApplication()
+            .createConfigurationContext(new Configuration())
+            .getSystemService(TelephonyManager.class);
+
+    shadowOf(telephonyManager).setLine1Number("+15551234567");
+
+    assertThat(otherManager.getLine1Number()).isEqualTo("+15551234567");
+  }
+
+  @Test
+  @Config(minSdk = N)
+  public void setLine1Number_onManagersWithoutContext_isKeptPerManager() {
+    TelephonyManager tmSub1 = Shadow.newInstanceOf(TelephonyManager.class);
+    TelephonyManager tmSub2 = Shadow.newInstanceOf(TelephonyManager.class);
+    shadowTelephonyManager.setTelephonyManagerForSubscriptionId(1, tmSub1);
+    shadowTelephonyManager.setTelephonyManagerForSubscriptionId(2, tmSub2);
+
+    shadowOf(tmSub1).setLine1Number("+15551111111");
+    shadowOf(tmSub2).setLine1Number("+15552222222");
+
+    assertThat(telephonyManager.createForSubscriptionId(1).getLine1Number())
+        .isEqualTo("+15551111111");
+    assertThat(telephonyManager.createForSubscriptionId(2).getLine1Number())
+        .isEqualTo("+15552222222");
+  }
+
+  @Test
+  public void setCallState_onManagerWithoutContext_isKeptToIt() {
+    TelephonyManager withoutContext = Shadow.newInstanceOf(TelephonyManager.class);
+
+    shadowOf(withoutContext).setCallState(CALL_STATE_OFFHOOK);
+
+    assertThat(withoutContext.getCallState()).isEqualTo(CALL_STATE_OFFHOOK);
+    assertThat(telephonyManager.getCallState()).isEqualTo(CALL_STATE_IDLE);
+  }
+
+  @Test
+  @Config(minSdk = N)
+  public void setCallState_onAnotherSubscription_isKeptApart() {
+    shadowOf(tmForSub5).setCallState(CALL_STATE_OFFHOOK);
+    shadowOf(tmForSub5).setLine1Number("+15550000005");
+
+    assertEquals(CALL_STATE_OFFHOOK, tmForSub5.getCallState());
+    assertEquals(CALL_STATE_IDLE, telephonyManager.getCallState());
+    assertThat(telephonyManager.getLine1Number()).isNull();
   }
 
   @Test
