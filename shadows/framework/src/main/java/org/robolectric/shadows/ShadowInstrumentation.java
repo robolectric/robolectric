@@ -25,6 +25,8 @@ import android.content.Intent;
 import android.content.Intent.FilterComparison;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,11 +35,13 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.UserHandle;
 import android.text.TextUtils;
+import android.util.Log;
 import com.google.auto.value.AutoValue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -67,6 +71,8 @@ import org.robolectric.util.reflector.Constructor;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.WithType;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 
 @Implements(Instrumentation.class)
 public class ShadowInstrumentation {
@@ -866,6 +872,49 @@ public class ShadowInstrumentation {
         receiver, filter, broadcastPermission, scheduler, flags, context);
   }
 
+  /** Whether every action {@code filter} has is a protected broadcast, as the system checks. */
+  private static boolean isOnlyForProtectedBroadcasts(IntentFilter filter) {
+    for (int i = 0; i < filter.countActions(); i++) {
+      if (!protectedBroadcasts().contains(filter.getAction(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static volatile Set<String> protectedBroadcasts;
+
+  /**
+   * The broadcasts the framework's manifest declares with {@code <protected-broadcast>}, which only
+   * the system may send; empty if the manifest cannot be read.
+   */
+  private static Set<String> protectedBroadcasts() {
+    Set<String> broadcasts = protectedBroadcasts;
+    if (broadcasts == null) {
+      broadcasts = new HashSet<>();
+      try (XmlResourceParser parser =
+          Resources.getSystem().getAssets().openXmlResourceParser("AndroidManifest.xml")) {
+        int type;
+        while ((type = parser.next()) != XmlPullParser.END_DOCUMENT) {
+          if (type == XmlPullParser.START_TAG && parser.getName().equals("protected-broadcast")) {
+            String name = parser.getAttributeValue(ANDROID_NAMESPACE, "name");
+            if (name != null) {
+              broadcasts.add(name);
+            }
+          }
+        }
+      } catch (IOException | XmlPullParserException | RuntimeException e) {
+        Log.w(TAG, "Could not read the framework's protected broadcasts", e);
+      }
+      protectedBroadcasts = broadcasts = Collections.unmodifiableSet(broadcasts);
+    }
+    return broadcasts;
+  }
+
+  private static final String TAG = "ShadowInstrumentation";
+
+  private static final String ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android";
+
   private static boolean validateReceiverExportFlags() {
     return Boolean.getBoolean("robolectric.validateReceiverExportFlags");
   }
@@ -891,9 +940,12 @@ public class ShadowInstrumentation {
       // See android.server.am.BroadcastController.
       boolean requireExplicitFlagForDynamicReceivers =
           context.getApplicationInfo().targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+      // A receiver only for protected system broadcasts, which only the system sends, needs no
+      // export state.
       if (receiver != null
           && requireExplicitFlagForDynamicReceivers
-          && !explicitExportStateDefined) {
+          && !explicitExportStateDefined
+          && !isOnlyForProtectedBroadcasts(filter)) {
         throw new SecurityException(
             context.getPackageName()
                 + ": One of RECEIVER_EXPORTED or "
