@@ -34,6 +34,7 @@ import org.robolectric.android.controller.ContentProviderController;
 import org.robolectric.android.controller.FragmentController;
 import org.robolectric.android.controller.IntentServiceController;
 import org.robolectric.android.controller.ServiceController;
+import org.robolectric.android.internal.ActivityInstantiator;
 import org.robolectric.util.Logger;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.Scheduler;
@@ -129,7 +130,7 @@ public class Robolectric {
       throw new RuntimeException("buildActivity must be called with non-abstract class");
     }
     return ActivityController.of(
-        instantiateActivity(activityClass, intent), intent, activityOptions);
+        ActivityInstantiator.instantiateActivity(activityClass, intent), intent, activityOptions);
   }
 
   /**
@@ -465,27 +466,6 @@ public class Robolectric {
       }
     }
     return ReflectionHelpers.callConstructor(providerClass);
-  }
-
-  @SuppressWarnings({"NewApi", "unchecked"})
-  private static <T extends Activity> T instantiateActivity(Class<T> activityClass, Intent intent) {
-    if (RuntimeEnvironment.getApiLevel() >= P) {
-      final LoadedApk loadedApk = getLoadedApk();
-      AppComponentFactory factory = getAppComponentFactory(loadedApk);
-      if (factory != null) {
-        try {
-          Activity instance =
-              factory.instantiateActivity(
-                  loadedApk.getClassLoader(), activityClass.getName(), intent);
-          if (activityClass.isAssignableFrom(instance.getClass())) {
-            return (T) instance;
-          }
-        } catch (ReflectiveOperationException e) {
-          Logger.debug("Failed to instantiate Activity using AppComponentFactory", e);
-        }
-      }
-    }
-    return ReflectionHelpers.callConstructor(activityClass);
   }
 
   @Nullable
