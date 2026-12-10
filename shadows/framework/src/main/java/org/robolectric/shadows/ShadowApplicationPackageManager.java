@@ -102,6 +102,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -768,7 +769,10 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
 
         return ImmutableList.of();
       } else {
-        List<ResolveInfo> resolveInfoList = new ArrayList<>();
+        // Each match with its package and its index in that package's manifest, so that matches
+        // that tie on priority keep the order they are declared in, as on a device, rather than
+        // the alphabetical order of the filter map.
+        List<DeclaredResolveInfo> declared = new ArrayList<>();
         Map<ComponentName, List<IntentFilter>> filtersForPackage =
             mapForPackage(filters, intent.getPackage());
         components:
@@ -781,22 +785,44 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
               PackageInfo packageInfo = packageInfos.get(componentName.getPackageName());
               I[] componentInfoArray = componentsInPackage.apply(packageInfo);
               if (componentInfoArray != null) {
-                for (I componentInfo : componentInfoArray) {
+                for (int index = 0; index < componentInfoArray.length; index++) {
+                  I componentInfo = componentInfoArray[index];
                   if (!componentInfo.name.equals(componentName.getClassName())) {
                     continue;
                   }
                   ResolveInfo resolveInfo = buildResolveInfo(componentInfo, filter);
                   resolveInfo.match = match;
                   componentSetter.accept(resolveInfo, componentInfo);
-                  resolveInfoList.add(resolveInfo);
+                  declared.add(
+                      new DeclaredResolveInfo(componentName.getPackageName(), index, resolveInfo));
                   continue components;
                 }
               }
             }
           }
         }
-        return ImmutableList.copyOf(resolveInfoList);
+        declared.sort(
+            Comparator.comparing((DeclaredResolveInfo d) -> d.packageName)
+                .thenComparingInt(d -> d.index));
+        ImmutableList.Builder<ResolveInfo> resolveInfoList = ImmutableList.builder();
+        for (DeclaredResolveInfo d : declared) {
+          resolveInfoList.add(d.resolveInfo);
+        }
+        return resolveInfoList.build();
       }
+    }
+  }
+
+  /** A matching component's {@link ResolveInfo}, with where its package declares it. */
+  private static final class DeclaredResolveInfo {
+    final String packageName;
+    final int index;
+    final ResolveInfo resolveInfo;
+
+    DeclaredResolveInfo(String packageName, int index, ResolveInfo resolveInfo) {
+      this.packageName = packageName;
+      this.index = index;
+      this.resolveInfo = resolveInfo;
     }
   }
 
