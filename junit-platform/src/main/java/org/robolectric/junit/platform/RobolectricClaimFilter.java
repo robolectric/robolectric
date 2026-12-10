@@ -1,5 +1,6 @@
 package org.robolectric.junit.platform;
 
+import com.google.common.annotations.Beta;
 import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
@@ -16,6 +17,7 @@ import org.robolectric.junit.platform.internal.ClaimRegistry;
  * {@link org.robolectric.junit.jupiter.RobolectricExtension}; without this filter they would run
  * twice. Registered with {@link java.util.ServiceLoader}.
  */
+@Beta
 public final class RobolectricClaimFilter implements PostDiscoveryFilter {
   @Override
   public FilterResult apply(TestDescriptor descriptor) {
