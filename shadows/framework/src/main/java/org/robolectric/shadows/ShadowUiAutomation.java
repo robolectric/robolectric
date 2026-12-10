@@ -26,6 +26,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -202,7 +203,13 @@ public class ShadowUiAutomation {
           // multiple windows, draw them independently
           Canvas screenshotCanvas = new Canvas(screenshot);
           Paint paint = new Paint();
+          boolean drawnBelow = false;
           for (Root root : visibleRoots) {
+            // Dims what is drawn below the window; with nothing below there is nothing to dim.
+            if (drawnBelow) {
+              drawDimBehind(screenshotCanvas, root);
+            }
+            drawnBelow = true;
             Bitmap window =
                 Bitmap.createBitmap(
                     root.getRootView().getWidth(),
@@ -218,6 +225,21 @@ public class ShadowUiAutomation {
 
     ShadowInstrumentation.runOnMainSyncNoIdle(screenshotTask);
     return screenshotTask.get();
+  }
+
+  /**
+   * Dims what is already drawn, as the window manager's dim layer does below a window with {@link
+   * WindowManager.LayoutParams#FLAG_DIM_BEHIND}, such as a dialog: black at the window's {@link
+   * WindowManager.LayoutParams#dimAmount} over the display.
+   */
+  private static void drawDimBehind(Canvas screenshotCanvas, Root root) {
+    if ((root.params.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) == 0) {
+      return;
+    }
+    float dimAmount = Math.max(0f, Math.min(1f, root.params.dimAmount));
+    if (dimAmount > 0f) {
+      screenshotCanvas.drawColor(Color.argb(Math.round(dimAmount * 255), 0, 0, 0));
+    }
   }
 
   private static void drawIntoBitmap(Bitmap bitmap, Root root) {
