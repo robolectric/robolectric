@@ -917,6 +917,17 @@ public class ShadowBluetoothDeviceTest {
   }
 
   @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void cancelBondProcess_noBluetoothConnectPermission_throwsException() {
+    shadowOf(application).denyPermissions(BLUETOOTH_CONNECT);
+    BluetoothDevice device = ShadowBluetoothDevice.newInstance(FAKE_PUBLIC_ADDRESS);
+    ShadowBluetoothDevice shadowDevice = shadowOf(device);
+    shadowDevice.setShouldThrowSecurityExceptions(true);
+
+    assertThrows(SecurityException.class, device::cancelBondProcess);
+  }
+
+  @Test
   @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
   public void verifyTheDefaultConnectionHandle_isZero() {
     shadowOf(application).grantPermissions(BLUETOOTH_CONNECT);
