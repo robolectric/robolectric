@@ -17,9 +17,12 @@ import static org.robolectric.shadows.SystemUi.systemUiForDefaultDisplay;
 import android.app.Activity;
 import android.content.ClipData;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.SurfaceControlViewHost;
 import android.view.View;
@@ -41,12 +44,16 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.GraphicsMode.Mode;
 import org.robolectric.junit.rules.SetSystemPropertyRule;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.SystemUi.NavigationBar;
 import org.robolectric.shadows.SystemUi.StatusBar;
 
 @RunWith(AndroidJUnit4.class)
 @GraphicsMode(Mode.LEGACY)
 public class ShadowWindowManagerGlobalTest {
+  private static final int CUTOUT_DEPTH = 100;
+  private static final Rect CUTOUT_BOUNDS = new Rect(110, 0, 210, CUTOUT_DEPTH);
+
   @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
 
   @Before
@@ -257,6 +264,96 @@ public class ShadowWindowManagerGlobalTest {
     idleMainLooper();
 
     assertThat(controller2.get().windowInsets.isVisible(WindowInsets.Type.statusBars())).isFalse();
+  }
+
+  @Config(minSdk = S)
+  @Test
+  public void windowInsets_displayCutout_edgeToEdgeWindowGetsCutout() {
+    setTopDisplayCutout();
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, GESTURAL_NAVIGATION);
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+
+    controller.setup();
+    idleMainLooper();
+
+    WindowInsets insets = controller.get().windowInsets;
+    DisplayCutout cutout = insets.getDisplayCutout();
+    assertThat(cutout).isNotNull();
+    assertThat(cutout.getSafeInsetTop()).isEqualTo(CUTOUT_DEPTH);
+    assertThat(cutout.getBoundingRectTop()).isEqualTo(CUTOUT_BOUNDS);
+    assertThat(insets.getInsets(WindowInsets.Type.displayCutout()))
+        .isEqualTo(Insets.of(0, CUTOUT_DEPTH, 0, 0));
+    // The status bar grows to cover the cutout, as on a device.
+    assertThat(insets.getInsets(WindowInsets.Type.statusBars()).top).isEqualTo(CUTOUT_DEPTH);
+  }
+
+  @Config(minSdk = S)
+  @Test
+  public void windowInsets_displayCutout_windowClearOfCutoutGetsNone() {
+    setTopDisplayCutout();
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+    controller.setup();
+    idleMainLooper();
+    View panel = new View(controller.get());
+    WindowManager.LayoutParams attrs =
+        new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            /* h= */ 50,
+            WindowManager.LayoutParams.TYPE_APPLICATION,
+            /* flags= */ 0,
+            PixelFormat.TRANSLUCENT);
+    attrs.y = 2 * CUTOUT_DEPTH;
+    attrs.layoutInDisplayCutoutMode =
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+
+    controller.get().getWindowManager().addView(panel, attrs);
+    idleMainLooper();
+
+    assertThat(controller.get().windowInsets.getDisplayCutout()).isNotNull();
+    WindowInsets panelInsets = panel.getRootWindowInsets();
+    assertThat(panelInsets.getDisplayCutout()).isNull();
+    assertThat(panelInsets.getInsets(WindowInsets.Type.displayCutout())).isEqualTo(Insets.NONE);
+  }
+
+  @Config(minSdk = Q)
+  @Test
+  public void standardStatusBar_displayCutout_growsToCoverCutout() {
+    setTopDisplayCutout();
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, GESTURAL_NAVIGATION);
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+
+    controller.setup();
+    idleMainLooper();
+
+    assertThat(systemUiForDefaultDisplay().getStatusBar().getSize()).isEqualTo(CUTOUT_DEPTH);
+    assertThat(controller.get().systemInsets.top).isEqualTo(CUTOUT_DEPTH);
+  }
+
+  @Config(minSdk = S)
+  @Test
+  public void windowInsets_noDisplayCutout_hasNone() {
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, GESTURAL_NAVIGATION);
+    ActivityController<WindowInsetsActivity> controller = buildActivity(WindowInsetsActivity.class);
+
+    controller.setup();
+    idleMainLooper();
+
+    WindowInsets insets = controller.get().windowInsets;
+    assertThat(insets.getDisplayCutout()).isNull();
+    assertThat(insets.getInsets(WindowInsets.Type.displayCutout())).isEqualTo(Insets.NONE);
+    assertThat(insets.getInsets(WindowInsets.Type.statusBars()).top)
+        .isEqualTo(systemUiForDefaultDisplay().getStatusBar().getSize());
+  }
+
+  private static void setTopDisplayCutout() {
+    Shadow.<ShadowDisplay>extract(ShadowDisplay.getDefaultDisplay())
+        .setDisplayCutout(
+            new DisplayCutout(
+                Insets.of(0, CUTOUT_DEPTH, 0, 0),
+                /* boundLeft= */ null,
+                CUTOUT_BOUNDS,
+                /* boundRight= */ null,
+                /* boundBottom= */ null));
   }
 
   public static final class WindowInsetsActivity extends Activity {
