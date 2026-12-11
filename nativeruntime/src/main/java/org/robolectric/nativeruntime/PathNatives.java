@@ -26,6 +26,9 @@ public final class PathNatives {
 
   public static native void nRMoveTo(long nPath, float dx, float dy);
 
+  /** rMoveTo with the behavior through Android S, relative to the last vertex after close(). */
+  public static native void nRMoveToS(long nPath, float dx, float dy);
+
   public static native void nLineTo(long nPath, float x, float y);
 
   public static native void nRLineTo(long nPath, float dx, float dy);
