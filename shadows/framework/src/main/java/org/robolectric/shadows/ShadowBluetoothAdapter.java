@@ -18,6 +18,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 import android.app.ActivityThread;
 import android.app.PendingIntent;
 import android.app.PendingIntent.CanceledException;
+import android.app.admin.DevicePolicyManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothAdapter.LeScanCallback;
 import android.bluetooth.BluetoothDevice;
@@ -30,6 +31,8 @@ import android.bluetooth.IBluetoothGatt;
 import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Build.VERSION_CODES;
 import android.os.IBinder;
@@ -65,6 +68,13 @@ import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 
+/**
+ * Shadow for {@link BluetoothAdapter}.
+ *
+ * <p>Set the {@code robolectric.restrictBluetoothEnableDisable} system property to {@code true} to
+ * make {@link BluetoothAdapter#enable()} and {@link BluetoothAdapter#disable()} refuse, as a device
+ * does from T, callers that target T or above and are not privileged. It is off by default.
+ */
 @SuppressWarnings({"UnusedDeclaration"})
 @Implements(BluetoothAdapter.class)
 public class ShadowBluetoothAdapter {
@@ -415,16 +425,67 @@ public class ShadowBluetoothAdapter {
     return state == BluetoothAdapter.STATE_ON;
   }
 
+  /**
+   * Turns the adapter on.
+   *
+   * <p>When the {@code robolectric.restrictBluetoothEnableDisable} system property is set to {@code
+   * true}, this behaves as on a device from T: it returns false and leaves the adapter alone for an
+   * app targeting T or above unless it is a system app, holds {@code NETWORK_SETTINGS} or {@code
+   * NETWORK_SETUP_WIZARD}, or is the device or profile owner. The check is off by default. Use
+   * {@link #setEnabled} or {@link #setState} to change the state from a test.
+   */
   @Implementation
   protected boolean enable() {
+    if (isEnableDisableRestricted()) {
+      return false;
+    }
     setState(BluetoothAdapter.STATE_ON);
     return true;
   }
 
+  /**
+   * Turns the adapter off, with the same opt-in T restriction as {@link #enable}, controlled by the
+   * {@code robolectric.restrictBluetoothEnableDisable} system property.
+   */
   @Implementation
   protected boolean disable() {
+    if (isEnableDisableRestricted()) {
+      return false;
+    }
     setState(BluetoothAdapter.STATE_OFF);
     return true;
+  }
+
+  private static boolean restrictBluetoothEnableDisable() {
+    return Boolean.getBoolean("robolectric.restrictBluetoothEnableDisable");
+  }
+
+  private static boolean isEnableDisableRestricted() {
+    if (!restrictBluetoothEnableDisable() || RuntimeEnvironment.getApiLevel() < TIRAMISU) {
+      return false;
+    }
+    Context context = RuntimeEnvironment.getApplication();
+    if (context.getApplicationInfo().targetSdkVersion < TIRAMISU) {
+      return false;
+    }
+    // As BluetoothManagerService: system apps, apps holding NETWORK_SETTINGS or
+    // NETWORK_SETUP_WIZARD, and the device or profile owner are exempt.
+    ApplicationInfo applicationInfo = context.getApplicationInfo();
+    if ((applicationInfo.flags
+            & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))
+        != 0) {
+      return false;
+    }
+    if (context.checkSelfPermission(android.Manifest.permission.NETWORK_SETTINGS)
+            == PackageManager.PERMISSION_GRANTED
+        || context.checkSelfPermission(android.Manifest.permission.NETWORK_SETUP_WIZARD)
+            == PackageManager.PERMISSION_GRANTED) {
+      return false;
+    }
+    DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+    String packageName = context.getPackageName();
+    return dpm == null
+        || !(dpm.isDeviceOwnerApp(packageName) || dpm.isProfileOwnerApp(packageName));
   }
 
   @Implementation
@@ -579,11 +640,7 @@ public class ShadowBluetoothAdapter {
 
   /** Sets the enabled state of the adapter. */
   public void setEnabled(boolean enabled) {
-    if (enabled) {
-      enable();
-    } else {
-      disable();
-    }
+    setState(enabled ? BluetoothAdapter.STATE_ON : BluetoothAdapter.STATE_OFF);
   }
 
   /**
