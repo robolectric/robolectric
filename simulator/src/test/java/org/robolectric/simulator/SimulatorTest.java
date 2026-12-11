@@ -36,6 +36,16 @@ public class SimulatorTest {
   }
 
   @Test
+  public void swingFrameListener_withDisplay_wantsFramesAtOnce() {
+    assertThat(new SwingFrameListener(/* isHeadless= */ false, 36, 320, 640).isActive()).isTrue();
+  }
+
+  @Test
+  public void swingFrameListener_headless_wantsNoFramesBeforePanelIsBuilt() {
+    assertThat(new SwingFrameListener(/* isHeadless= */ true, 36, 320, 640).isActive()).isFalse();
+  }
+
+  @Test
   public void getFrameDelay_default_returns60Fps() {
     setSystemPropertyRule.clear(Simulator.FPS_PROPERTY);
     assertThat(Simulator.getFrameDelay()).isEqualTo(Duration.ofSeconds(1).dividedBy(60));
