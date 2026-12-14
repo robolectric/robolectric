@@ -1,5 +1,9 @@
 pluginManagement {
   repositories {
+    // See the comment in the root settings.gradle.kts.
+    maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+      name = "MavenCentralGoogleMirror"
+    }
     gradlePluginPortal()
     google()
     mavenCentral()
@@ -11,6 +15,10 @@ dependencyResolutionManagement {
 
   repositories {
     google()
+    // See the comment in the root settings.gradle.kts.
+    maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+      name = "MavenCentralGoogleMirror"
+    }
     mavenCentral()
   }
 
