@@ -10,8 +10,7 @@ import android.bluetooth.le.AdvertisingSetParameters;
 import android.bluetooth.le.IAdvertisingSetCallback;
 import android.bluetooth.le.PeriodicAdvertisingParameters;
 import android.content.AttributionSource;
-import android.os.IBinder;
-import android.os.RemoteException;
+import android.os.IInterface;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.BluetoothGattProxyDelegate.IAdvertisingSetCallbackReflectorPostB;
 import org.robolectric.shadows.BluetoothGattProxyDelegate.IAdvertisingSetCallbackReflectorV;
@@ -51,15 +50,16 @@ class BluetoothAdvertiseProxyDelegate {
       IAdvertisingSetCallback callback,
       AttributionSource attributionSource) {
 
+    int advertiserId = FakeAdvertisingSets.start(callback);
     if (RuntimeEnvironment.getApiLevel() >= CINNAMON_BUN) {
       reflector(IAdvertisingSetCallbackReflectorPostB.class, callback)
           .onAdvertisingSetStarted(
-              0, parameters.getTxPowerLevel(), AdvertisingSetCallback.ADVERTISE_SUCCESS);
+              advertiserId, parameters.getTxPowerLevel(), AdvertisingSetCallback.ADVERTISE_SUCCESS);
     } else {
       reflector(IAdvertisingSetCallbackReflectorV.class, callback)
           .onAdvertisingSetStarted(
-              ReflectionHelpers.createNullProxy(IBinder.class),
-              0,
+              FakeAdvertisingSets.createServiceBinder((IInterface) createBluetoothAdvertiseProxy()),
+              advertiserId,
               parameters.getTxPowerLevel(),
               AdvertisingSetCallback.ADVERTISE_SUCCESS);
     }
@@ -91,11 +91,15 @@ class BluetoothAdvertiseProxyDelegate {
 
   public void stopAdvertisingSet(
       IAdvertisingSetCallback callback, AttributionSource attributionSource) {
-    try {
-      callback.onAdvertisingSetStopped(0 /* advertiserId */);
-    } catch (RemoteException e) {
-      // should never happen
-      throw new RuntimeException(e);
-    }
+    FakeAdvertisingSets.stopAndReport(callback);
+  }
+
+  public void setAdvertisingData(
+      int advertiserId, AdvertiseData data, AttributionSource attributionSource) {
+    FakeAdvertisingSets.setAdvertisingData(advertiserId);
+  }
+
+  public void getOwnAddress(int advertiserId, AttributionSource attributionSource) {
+    FakeAdvertisingSets.getOwnAddress(advertiserId);
   }
 }

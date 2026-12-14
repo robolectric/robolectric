@@ -133,6 +133,9 @@ public class ShadowBluetoothAdapter {
     }
     bluetoothReflector.setAdapter(null);
     deviceCache.clear();
+    if (apiLevel >= O) {
+      FakeAdvertisingSets.reset();
+    }
   }
 
   @Implementation
