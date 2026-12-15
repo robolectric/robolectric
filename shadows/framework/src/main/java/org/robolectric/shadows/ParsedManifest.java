@@ -11,6 +11,7 @@ import android.os.Build.VERSION_CODES;
 import android.util.Log;
 import com.android.internal.pm.parsing.pkg.PackageImpl;
 import com.android.internal.pm.parsing.pkg.ParsedPackage;
+import com.android.internal.pm.pkg.component.ParsedActivity;
 import com.android.internal.pm.pkg.component.ParsedComponent;
 import com.android.internal.pm.pkg.parsing.ParsingPackage;
 import com.android.internal.pm.pkg.parsing.ParsingPackageUtils;
@@ -27,38 +28,53 @@ import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 
 /**
- * Reads the {@code <property>} elements of an APK's manifest, which the legacy {@code
- * PackageParser} Robolectric uses skips, by parsing the APK with the framework's {@code
- * ParsingPackageUtils}. Only call on S+.
+ * What an APK's manifest declares that the legacy {@code PackageParser} Robolectric uses skips,
+ * read by parsing the APK with the framework's {@code ParsingPackageUtils}, as a device does. Only
+ * call on S+.
  */
-final class ManifestProperties {
+final class ParsedManifest {
 
-  private static final String TAG = "ManifestProperties";
+  private static final String TAG = "ParsedManifest";
+
+  private static final ParsedManifest EMPTY =
+      new ParsedManifest(Collections.emptyList(), Collections.emptyMap());
 
   /** The parse of each APK, which stays the same for the life of the process. */
-  private static final Map<String, List<Property>> cache = new HashMap<>();
+  private static final Map<String, ParsedManifest> cache = new HashMap<>();
 
-  private ManifestProperties() {}
+  /** The {@code <property>} elements of the application and its components. */
+  final List<Property> properties;
 
-  /** Returns the properties declared in the manifest of the APK at {@code apkPath}. */
-  static synchronized List<Property> forApk(String apkPath, String packageName) {
+  /**
+   * Each activity's {@code android:requiredDisplayCategory} (U+), by class name. Activities without
+   * one are absent.
+   */
+  final Map<String, String> requiredDisplayCategories;
+
+  private ParsedManifest(List<Property> properties, Map<String, String> requiredDisplayCategories) {
+    this.properties = properties;
+    this.requiredDisplayCategories = requiredDisplayCategories;
+  }
+
+  /** Returns the parse of the manifest of the APK at {@code apkPath}. */
+  static synchronized ParsedManifest forApk(String apkPath) {
     return cache.computeIfAbsent(apkPath, path -> parse(new File(path)));
   }
 
-  private static List<Property> parse(File apk) {
+  private static ParsedManifest parse(File apk) {
     try {
       return RuntimeEnvironment.getApiLevel() >= VERSION_CODES.VANILLA_ICE_CREAM
           ? InternalParser.parse(apk)
           : parseWithServerParser(apk);
     } catch (RuntimeException | LinkageError e) {
       // The parser can reach framework classes Robolectric lacks, such as SharedUidMigration.
-      Log.w(TAG, "Could not read the properties of " + apk, e);
-      return Collections.emptyList();
+      Log.w(TAG, "Could not parse " + apk, e);
+      return EMPTY;
     }
   }
 
   /** S to U, where {@code parseDefault} supplies its own callback. */
-  private static List<Property> parseWithServerParser(File apk) {
+  private static ParsedManifest parseWithServerParser(File apk) {
     ParseInput input = ParseTypeImpl.forParsingWithoutPlatformCompat();
     ParseResult<?> result =
         RuntimeEnvironment.getApiLevel() <= VERSION_CODES.S_V2
@@ -68,7 +84,7 @@ final class ManifestProperties {
                 .parseDefault(input, apk, 0, Collections.emptyList(), false);
     if (result.isError()) {
       logError(apk, result);
-      return Collections.emptyList();
+      return EMPTY;
     }
     Object pkg = result.getResult();
     List<Property> properties = new ArrayList<>(propertiesOf(pkg));
@@ -78,7 +94,23 @@ final class ManifestProperties {
         properties.addAll(propertiesOf(component));
       }
     }
-    return properties;
+    Map<String, String> categories = new HashMap<>();
+    if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      for (Object activity : ReflectionHelpers.<List<?>>callInstanceMethod(pkg, "getActivities")) {
+        putCategory(
+            categories,
+            ReflectionHelpers.callInstanceMethod(activity, "getName"),
+            ReflectionHelpers.callInstanceMethod(activity, "getRequiredDisplayCategory"));
+      }
+    }
+    return new ParsedManifest(properties, categories);
+  }
+
+  private static void putCategory(
+      Map<String, String> categories, String className, String category) {
+    if (className != null && category != null) {
+      categories.put(className, category);
+    }
   }
 
   private static List<Property> propertiesOf(Object packageOrComponent) {
@@ -93,7 +125,7 @@ final class ManifestProperties {
 
   /** V+, where the parser moved to {@code com.android.internal}. Not loaded on earlier SDKs. */
   private static final class InternalParser {
-    static List<Property> parse(File apk) {
+    static ParsedManifest parse(File apk) {
       ParseResult<ParsedPackage> result =
           ParsingPackageUtils.parseDefault(
               ParseTypeImpl.forParsingWithoutPlatformCompat(),
@@ -104,7 +136,7 @@ final class ManifestProperties {
               new Callback());
       if (result.isError()) {
         logError(apk, result);
-        return Collections.emptyList();
+        return EMPTY;
       }
       ParsedPackage pkg = result.getResult();
       List<Property> properties = new ArrayList<>(pkg.getProperties().values());
@@ -116,7 +148,11 @@ final class ManifestProperties {
       for (ParsedComponent component : components) {
         properties.addAll(component.getProperties().values());
       }
-      return properties;
+      Map<String, String> categories = new HashMap<>();
+      for (ParsedActivity activity : pkg.getActivities()) {
+        putCategory(categories, activity.getName(), activity.getRequiredDisplayCategory());
+      }
+      return new ParsedManifest(properties, categories);
     }
   }
 
