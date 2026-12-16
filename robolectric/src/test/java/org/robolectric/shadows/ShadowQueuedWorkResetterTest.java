@@ -6,7 +6,6 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.QueuedWork;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -42,8 +41,6 @@ public class ShadowQueuedWorkResetterTest {
    */
   public static class BasicQueuedWorkTest {
 
-    private static final AtomicInteger initialLooperCount = new AtomicInteger(-1);
-
     private void doPostToQueuedWorkTest() {
       AtomicBoolean wasRun = new AtomicBoolean(false);
       if (RuntimeEnvironment.getApiLevel() < O) {
@@ -52,11 +49,21 @@ public class ShadowQueuedWorkResetterTest {
         QueuedWork.addFinisher(() -> wasRun.set(true));
       }
       QueuedWork.waitToFinish();
-      initialLooperCount.compareAndSet(-1, ShadowLooper.getAllLoopers().size());
 
       assertThat(wasRun.get()).isTrue();
-      assertThat(ShadowLooper.getAllLoopers()).hasSize(initialLooperCount.get());
+      // Only QueuedWork's own looper: the set of all loopers is weakly held, so loopers other
+      // tests left behind drop out of it whenever the garbage collector runs.
+      assertThat(queuedWorkLoopers()).isAtMost(1);
     }
+
+    private static long queuedWorkLoopers() {
+      return ShadowLooper.getAllLoopers().stream()
+          .filter(looper -> QUEUED_WORK_LOOPER.equals(looper.getThread().getName()))
+          .count();
+    }
+
+    /** The name QueuedWork gives its handler thread. */
+    private static final String QUEUED_WORK_LOOPER = "queued-work-looper";
 
     @Test
     public void postToQueuedTest() {
