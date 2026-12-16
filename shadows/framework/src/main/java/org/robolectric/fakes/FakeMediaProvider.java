@@ -33,6 +33,7 @@ import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.content.UriMatcher;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -67,6 +68,7 @@ import java.text.Collator;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 
 /**
@@ -303,6 +305,145 @@ public final class FakeMediaProvider extends ContentProvider {
       throw new IllegalArgumentException("Failed to find single item for uri " + uri);
     }
     return c;
+  }
+
+  /**
+   * Handles {@code MediaStore}'s {@code scan_file} call, which {@code MediaScannerConnection} and
+   * {@code MediaStore.scanFile} use, as the media provider does: adds the file at the given path to
+   * the media table, or updates its row if it was scanned before, and returns the row's {@link Uri}
+   * in its collection (images, video, audio, playlists, or else files) in {@link
+   * Intent#EXTRA_STREAM}. A file that does not exist is removed from the table and returns a null
+   * {@link Uri}. Paths are stored canonical, as on a device. The path is the call's argument, or a
+   * file {@link Uri} in the extras' {@link Intent#EXTRA_STREAM}.
+   */
+  @Override
+  public Bundle call(String method, @Nullable String arg, @Nullable Bundle extras) {
+    if (!MediaStore.SCAN_FILE_CALL.equals(method)) {
+      return super.call(method, arg, extras);
+    }
+    String path = arg;
+    if (path == null && extras != null) {
+      Uri fileUri = extras.getParcelable(Intent.EXTRA_STREAM);
+      path = fileUri != null ? fileUri.getPath() : null;
+    }
+    Bundle result = new Bundle();
+    result.putParcelable(Intent.EXTRA_STREAM, path == null ? null : scanFile(new File(path)));
+    return result;
+  }
+
+  @Nullable
+  private Uri scanFile(File scanned) {
+    File file;
+    try {
+      file = scanned.getCanonicalFile();
+    } catch (IOException e) {
+      return null;
+    }
+    String path = file.getPath();
+    SQLiteDatabase db = dbSupplier.get();
+    String[] whereArgs = new String[] {path};
+    if (!file.exists()) {
+      db.delete(TABLE_NAME, MediaColumns.DATA + "=?", whereArgs);
+      return null;
+    }
+    String displayName = file.getName();
+    String mimeType =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(Files.getFileExtension(displayName));
+    ContentValues values = new ContentValues();
+    values.put(MediaColumns.SIZE, file.length());
+    values.put(MediaColumns.DATE_MODIFIED, file.lastModified() / 1000);
+    try (Cursor existing =
+        db.query(
+            TABLE_NAME,
+            new String[] {MediaColumns._ID, MediaColumns.MIME_TYPE},
+            MediaColumns.DATA + "=?",
+            whereArgs,
+            null,
+            null,
+            null)) {
+      if (existing.moveToFirst()) {
+        long id = existing.getLong(0);
+        db.update(TABLE_NAME, values, MediaColumns._ID + "=" + id, null);
+        return collectionUri(existing.getString(1), id);
+      }
+    }
+    values.put(MediaColumns.DATA, path);
+    values.put(MediaColumns.DISPLAY_NAME, displayName);
+    values.put(MediaColumns.TITLE, Files.getNameWithoutExtension(displayName));
+    values.put(MediaColumns.MIME_TYPE, mimeType);
+    values.put(FileColumns.MEDIA_TYPE, mediaType(mimeType));
+    values.put(MediaColumns.DATE_ADDED, System.currentTimeMillis() / 1000);
+    values.put(MediaColumns.IS_PENDING, false);
+    File parent = file.getParentFile();
+    if (parent != null) {
+      values.put(MediaColumns.BUCKET_DISPLAY_NAME, parent.getName());
+      String root;
+      try {
+        root = Environment.getExternalStorageDirectory().getCanonicalPath();
+      } catch (IOException e) {
+        root = Environment.getExternalStorageDirectory().getAbsolutePath();
+      }
+      String parentPath = parent.getPath();
+      if (parentPath.startsWith(root + File.separator)) {
+        values.put(MediaColumns.RELATIVE_PATH, parentPath.substring(root.length() + 1) + "/");
+      }
+    }
+    long rowId = db.insert(TABLE_NAME, null, values);
+    return rowId > 0 ? collectionUri(mimeType, rowId) : null;
+  }
+
+  /** The media type the media provider gives a file of this MIME type. */
+  private static int mediaType(@Nullable String mimeType) {
+    if (mimeType == null) {
+      return FileColumns.MEDIA_TYPE_NONE;
+    } else if (isPlaylistMimeType(mimeType)) {
+      return FileColumns.MEDIA_TYPE_PLAYLIST;
+    } else if (mimeType.startsWith("audio/")) {
+      return FileColumns.MEDIA_TYPE_AUDIO;
+    } else if (mimeType.startsWith("video/")) {
+      return FileColumns.MEDIA_TYPE_VIDEO;
+    } else if (mimeType.startsWith("image/")) {
+      return FileColumns.MEDIA_TYPE_IMAGE;
+    }
+    return FileColumns.MEDIA_TYPE_NONE;
+  }
+
+  /** The row's {@link Uri} in its media type's collection, as a scan returns it. */
+  private static Uri collectionUri(@Nullable String mimeType, long id) {
+    Uri collection;
+    switch (mediaType(mimeType)) {
+      case FileColumns.MEDIA_TYPE_PLAYLIST:
+        collection = MediaStore.Audio.Playlists.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        break;
+      case FileColumns.MEDIA_TYPE_AUDIO:
+        collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        break;
+      case FileColumns.MEDIA_TYPE_VIDEO:
+        collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        break;
+      case FileColumns.MEDIA_TYPE_IMAGE:
+        collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        break;
+      default:
+        collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        break;
+    }
+    return ContentUris.withAppendedId(collection, id);
+  }
+
+  private static boolean isPlaylistMimeType(String mimeType) {
+    switch (mimeType) {
+      case "application/vnd.apple.mpegurl":
+      case "application/vnd.ms-wpl":
+      case "application/x-extension-smpl":
+      case "application/x-mpegurl":
+      case "audio/mpegurl":
+      case "audio/x-mpegurl":
+      case "audio/x-scpls":
+        return true;
+      default:
+        return false;
+    }
   }
 
   @Override
