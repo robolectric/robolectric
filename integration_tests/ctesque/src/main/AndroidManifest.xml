@@ -21,5 +21,9 @@
         android:name="android.server.wm.multidisplay.MultiDisplayPolicyTests$ResizeableActivity"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|colorMode|density|touchscreen"
         android:exported="false" />
+    <provider
+        android:name="org.robolectric.integrationtests.ctesque.EmptyContentProvider"
+        android:authorities="org.robolectric.integrationtests.ctesque.empty"
+        android:exported="false" />
   </application>
 </manifest>
