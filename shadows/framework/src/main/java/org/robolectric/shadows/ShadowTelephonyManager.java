@@ -1,6 +1,7 @@
 package org.robolectric.shadows;
 
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
+import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -16,6 +17,7 @@ import static android.telephony.PhoneStateListener.LISTEN_NONE;
 import static android.telephony.PhoneStateListener.LISTEN_SERVICE_STATE;
 import static android.telephony.TelephonyManager.CALL_STATE_IDLE;
 import static android.telephony.TelephonyManager.CALL_STATE_RINGING;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.Manifest.permission;
 import android.annotation.CallSuper;
@@ -70,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -83,6 +86,8 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Accessor;
+import org.robolectric.util.reflector.ForType;
 
 /** Shadow for {@link TelephonyManager}. */
 @Implements(TelephonyManager.class)
@@ -108,6 +113,29 @@ public class ShadowTelephonyManager {
       Collections.synchronizedMap(new LinkedHashMap<>());
   private static final Map<PhoneAccountHandle, Integer> phoneAccountHandleSubscriptionId =
       Collections.synchronizedMap(new LinkedHashMap<>());
+
+  /**
+   * The call state, ringing number and line number of each subscription, keyed as {@link
+   * #sharedStateKey()}: on a device they are the phone's, so every context's manager for a
+   * subscription sees the same ones.
+   */
+  private static final Map<Integer, Integer> callStates =
+      Collections.synchronizedMap(new LinkedHashMap<>());
+
+  private static final Map<Integer, String> incomingPhoneNumbers =
+      Collections.synchronizedMap(new LinkedHashMap<>());
+  private static final Map<Integer, String> line1Numbers =
+      Collections.synchronizedMap(new LinkedHashMap<>());
+
+  // The call state, ringing number and line number of a manager with no context, such as one made
+  // with Shadow.newInstanceOf for setTelephonyManagerForSubscriptionId: its own, not shared.
+  private int localCallState = CALL_STATE_IDLE;
+  private String localIncomingPhoneNumber;
+  private String localLine1Number;
+
+  /** The managers with listeners or callbacks, which a change of shared state is sent to. */
+  private static final Set<ShadowTelephonyManager> listeningManagers =
+      Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
   private PhoneStateListener lastListener;
   private /*TelephonyCallback*/ Object lastTelephonyCallback;
@@ -137,7 +165,6 @@ public class ShadowTelephonyManager {
   private String simSerialNumber;
   private static volatile boolean readPhoneStatePermission = true;
   private int phoneType = TelephonyManager.PHONE_TYPE_GSM;
-  private String line1Number;
   private int primaryImeiSlotIndex = -1;
   private int networkType;
   private int dataNetworkType = TelephonyManager.NETWORK_TYPE_UNKNOWN;
@@ -145,10 +172,8 @@ public class ShadowTelephonyManager {
   private static volatile List<CellInfo> allCellInfo = Collections.emptyList();
   private static volatile List<CellInfo> callbackCellInfos = null;
   private static volatile CellLocation cellLocation = null;
-  private int callState = CALL_STATE_IDLE;
   private int dataState = TelephonyManager.DATA_DISCONNECTED;
   private int dataActivity = TelephonyManager.DATA_ACTIVITY_NONE;
-  private String incomingPhoneNumber = null;
   private static volatile boolean isSmsCapable = true;
   private static volatile boolean voiceCapable = true;
   private static volatile int voiceActivationState = TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN;
@@ -244,6 +269,10 @@ public class ShadowTelephonyManager {
 
   @Resetter
   public static void reset() {
+    callStates.clear();
+    incomingPhoneNumbers.clear();
+    line1Numbers.clear();
+    listeningManagers.clear();
     subscriptionIdsToTelephonyManagers.clear();
     resetAllSimStates();
     currentPhoneTypes.clear();
@@ -332,6 +361,7 @@ public class ShadowTelephonyManager {
     } else {
       initListener(listener, flags);
       phoneStateRegistrations.put(listener, flags);
+      listeningManagers.add(this);
     }
   }
 
@@ -364,6 +394,7 @@ public class ShadowTelephonyManager {
     lastTelephonyCallback = callback;
     initTelephonyCallback(callback);
     telephonyCallbackRegistrations.add(callback);
+    listeningManagers.add(this);
   }
 
   @Implementation(minSdk = TIRAMISU)
@@ -424,17 +455,27 @@ public class ShadowTelephonyManager {
   @Implementation(minSdk = S)
   protected int getCallStateForSubscription() {
     checkReadPhoneStatePermission();
-    return callState;
+    return callState();
   }
 
   /** Call state may be specified via {@link #setCallState(int)}. */
   @Implementation
   protected int getCallState() {
     checkReadPhoneStatePermission();
-    return callState;
+    return callState();
   }
 
-  /** Sets the current call state to the desired state and updates any listeners. */
+  private int callState() {
+    if (!sharesState()) {
+      return localCallState;
+    }
+    return callStates.getOrDefault(sharedStateKey(), CALL_STATE_IDLE);
+  }
+
+  /**
+   * Sets the current call state to the desired state and updates any listeners, of this manager and
+   * of every other context's manager for the same subscription.
+   */
   public void setCallState(int callState) {
     setCallState(callState, null);
   }
@@ -448,17 +489,66 @@ public class ShadowTelephonyManager {
       incomingPhoneNumber = null;
     }
 
-    this.callState = callState;
-    this.incomingPhoneNumber = incomingPhoneNumber;
-
-    for (PhoneStateListener listener : getListenersForFlags(LISTEN_CALL_STATE)) {
-      listener.onCallStateChanged(callState, incomingPhoneNumber);
+    int key = sharedStateKey();
+    if (sharesState()) {
+      callStates.put(key, callState);
+      incomingPhoneNumbers.put(key, incomingPhoneNumber);
+    } else {
+      localCallState = callState;
+      localIncomingPhoneNumber = incomingPhoneNumber;
     }
-    if (VERSION.SDK_INT >= S) {
-      for (CallStateListener listener : getCallbackForListener(CallStateListener.class)) {
-        listener.onCallStateChanged(callState);
+
+    for (ShadowTelephonyManager manager : managersSharingState(key)) {
+      for (PhoneStateListener listener : manager.getListenersForFlags(LISTEN_CALL_STATE)) {
+        listener.onCallStateChanged(callState, incomingPhoneNumber);
+      }
+      if (VERSION.SDK_INT >= S) {
+        for (CallStateListener listener : manager.getCallbackForListener(CallStateListener.class)) {
+          listener.onCallStateChanged(callState);
+        }
       }
     }
+  }
+
+  /** This manager and the others with listeners whose state is shared under {@code key}. */
+  private List<ShadowTelephonyManager> managersSharingState(int key) {
+    List<ShadowTelephonyManager> managers = new ArrayList<>();
+    managers.add(this);
+    if (!sharesState()) {
+      return managers;
+    }
+    synchronized (listeningManagers) {
+      for (ShadowTelephonyManager manager : listeningManagers) {
+        if (manager != this && manager.sharesState() && manager.sharedStateKey() == key) {
+          managers.add(manager);
+        }
+      }
+    }
+    return managers;
+  }
+
+  /**
+   * The subscription whose call state and line number this manager reports: the one it was created
+   * for with {@code createForSubscriptionId}, or the default subscription. Managers of different
+   * contexts for the same subscription share them, as on a device.
+   */
+  private int sharedStateKey() {
+    if (realTelephonyManager == null || VERSION.SDK_INT < N) {
+      // Some existing tests create a ShadowTelephonyManager directly.
+      return SubscriptionManager.DEFAULT_SUBSCRIPTION_ID;
+    }
+    return reflector(TelephonyManagerReflector.class, realTelephonyManager).getSubId();
+  }
+
+  /**
+   * Whether this manager shares its subscription's call state and line number with other contexts'
+   * managers. A manager made without a context, such as one a test made with {@code
+   * Shadow.newInstanceOf} to pass to {@link #setTelephonyManagerForSubscriptionId}, keeps its own,
+   * since all such managers report the default subscription.
+   */
+  private boolean sharesState() {
+    return realTelephonyManager != null
+        && reflector(TelephonyManagerReflector.class, realTelephonyManager).getContext() != null;
   }
 
   /**
@@ -859,11 +949,16 @@ public class ShadowTelephonyManager {
   @Implementation
   protected String getLine1Number() {
     checkReadPhoneStatePermission();
-    return line1Number;
+    return sharesState() ? line1Numbers.get(sharedStateKey()) : localLine1Number;
   }
 
+  /** Sets the line number of this manager's subscription, for every context's manager. */
   public void setLine1Number(String line1Number) {
-    this.line1Number = line1Number;
+    if (sharesState()) {
+      line1Numbers.put(sharedStateKey(), line1Number);
+    } else {
+      localLine1Number = line1Number;
+    }
   }
 
   @Implementation
@@ -1019,7 +1114,9 @@ public class ShadowTelephonyManager {
   @CallSuper
   protected void initListener(PhoneStateListener listener, int flags) {
     // grab the state "atomically" before doing callbacks, in case they modify the state
-    String incomingPhoneNumber = this.incomingPhoneNumber;
+    int callState = callState();
+    String incomingPhoneNumber =
+        sharesState() ? incomingPhoneNumbers.get(sharedStateKey()) : localIncomingPhoneNumber;
     List<CellInfo> allCellInfo = ShadowTelephonyManager.allCellInfo;
     CellLocation cellLocation = ShadowTelephonyManager.cellLocation;
     Object telephonyDisplayInfo = this.telephonyDisplayInfo;
@@ -1051,7 +1148,7 @@ public class ShadowTelephonyManager {
       return;
     }
     // grab the state "atomically" before doing callbacks, in case they modify the state
-    int callState = this.callState;
+    int callState = callState();
     List<CellInfo> allCellInfo = ShadowTelephonyManager.allCellInfo;
     CellLocation cellLocation = ShadowTelephonyManager.cellLocation;
     Object telephonyDisplayInfo = this.telephonyDisplayInfo;
@@ -2017,5 +2114,14 @@ public class ShadowTelephonyManager {
 
   public void setIccAuthentication(String iccAuthentication) {
     this.iccAuthentication = iccAuthentication;
+  }
+
+  @ForType(TelephonyManager.class)
+  private interface TelephonyManagerReflector {
+    @Accessor("mSubId")
+    int getSubId();
+
+    @Accessor("mContext")
+    Context getContext();
   }
 }
