@@ -128,12 +128,9 @@ public class ShadowContentResolver {
       if (!sameAuthority(test)) {
         return false;
       }
-
-      String uriPath = uri.getPath();
-      String testPath = test.getPath();
-
-      return Objects.equals(uriPath, testPath)
-          || (notifyForDescendants && testPath != null && testPath.startsWith(uriPath));
+      List<String> observed = uri.getPathSegments();
+      List<String> testPath = test.getPathSegments();
+      return observed.equals(testPath) || (notifyForDescendants && startsWith(testPath, observed));
     }
 
     /**

@@ -1203,6 +1203,23 @@ public class ShadowContentResolverTest {
   }
 
   @Test
+  public void getContentObservers_comparesWholePathSegments() {
+    Uri base = Uri.parse("content://com.example.calendar");
+    TestContentObserver event = new TestContentObserver(null);
+    contentResolver.registerContentObserver(
+        base.buildUpon().appendPath("event").build(), true, event);
+
+    assertThat(
+            shadowOf(contentResolver)
+                .getContentObservers(base.buildUpon().appendPath("events2").build()))
+        .isEmpty();
+    assertThat(
+            shadowOf(contentResolver)
+                .getContentObservers(base.buildUpon().appendPath("event").appendPath("2").build()))
+        .containsExactly(event);
+  }
+
+  @Test
   public void getProvider_shouldCreateProviderFromManifest() throws Exception {
     Uri uri = Uri.parse("content://org.robolectric.authority1/shadows");
     ContentProvider provider = ShadowContentResolver.getProvider(uri);
