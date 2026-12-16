@@ -5,6 +5,7 @@ import static com.google.common.truth.Truth.assertThat;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.Instrumentation;
 import android.app.Presentation;
 import android.app.UiAutomation;
@@ -13,8 +14,10 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Build.VERSION_CODES;
@@ -24,6 +27,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
@@ -32,6 +36,7 @@ import android.widget.TextView;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.google.common.collect.Range;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -426,6 +431,151 @@ public class ShadowUiAutomationTest {
     presentation.setContentView(view);
     presentation.show();
     return presentation;
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O)
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  public void takeScreenshot_windowWithDimBehind_dimsWhatIsBelow() {
+    UiAutomation uiAutomation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+    try (ActivityController<Activity> controller =
+        Robolectric.buildActivity(Activity.class).setup()) {
+      View content = new View(controller.get());
+      content.setBackgroundColor(Color.WHITE);
+      controller.get().setContentView(content);
+      View dimming = new View(controller.get());
+      dimming.setBackgroundColor(Color.BLUE);
+      WindowManager.LayoutParams params =
+          new WindowManager.LayoutParams(
+              100,
+              100,
+              WindowManager.LayoutParams.TYPE_APPLICATION,
+              WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+              PixelFormat.TRANSLUCENT);
+      params.dimAmount = 0.5f;
+      controller.get().getWindowManager().addView(dimming, params);
+      ShadowLooper.idleMainLooper();
+
+      Bitmap screenshot = uiAutomation.takeScreenshot();
+
+      // Below the dimming window, white is dimmed to half grey; the window itself is not.
+      int below = screenshot.getPixel(screenshot.getWidth() - 5, screenshot.getHeight() - 5);
+      assertThat(Color.alpha(below)).isEqualTo(255);
+      assertThat(Color.red(below)).isIn(Range.closed(126, 129));
+      assertThat(Color.green(below)).isEqualTo(Color.red(below));
+      assertThat(Color.blue(below)).isEqualTo(Color.red(below));
+      int[] location = new int[2];
+      dimming.getLocationOnScreen(location);
+      assertThat(screenshot.getPixel(location[0] + 50, location[1] + 50)).isEqualTo(Color.BLUE);
+      controller.get().getWindowManager().removeViewImmediate(dimming);
+    }
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O)
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  public void takeScreenshot_dialog_dimsTheActivityByTheThemeAmount() {
+    UiAutomation uiAutomation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+    try (ActivityController<Activity> controller =
+        Robolectric.buildActivity(Activity.class).setup()) {
+      View content = new View(controller.get());
+      content.setBackgroundColor(Color.WHITE);
+      controller.get().setContentView(content);
+      Dialog dialog = new Dialog(controller.get());
+      View dialogContent = new View(dialog.getContext());
+      dialogContent.setBackgroundColor(Color.BLUE);
+      dialog.setContentView(dialogContent, new ViewGroup.LayoutParams(100, 100));
+      dialog.show();
+      ShadowLooper.idleMainLooper();
+      TypedArray theme =
+          dialog
+              .getContext()
+              .obtainStyledAttributes(
+                  // Sorted by attribute id, as obtainStyledAttributes requires.
+                  new int[] {
+                    android.R.attr.backgroundDimAmount, android.R.attr.backgroundDimEnabled
+                  });
+      // As in PhoneWindow, a floating window such as a dialog dims unless its theme says not to.
+      boolean dimEnabled = theme.getBoolean(1, /* defValue= */ true);
+      float dimAmount = theme.getFloat(0, 0f);
+      theme.recycle();
+
+      Bitmap screenshot = uiAutomation.takeScreenshot();
+
+      // The dialog's theme turns on dimming; the activity is dimmed by the theme's amount.
+      assertThat(dimEnabled).isTrue();
+      assertThat(dimAmount).isGreaterThan(0f);
+      int expected = Math.round(255 * (1 - dimAmount));
+      int below = screenshot.getPixel(5, screenshot.getHeight() - 5);
+      assertThat(Color.alpha(below)).isEqualTo(255);
+      assertThat(Color.red(below)).isIn(Range.closed(expected - 2, expected + 2));
+      assertThat(Color.green(below)).isEqualTo(Color.red(below));
+      assertThat(Color.blue(below)).isEqualTo(Color.red(below));
+      int[] location = new int[2];
+      dialogContent.getLocationOnScreen(location);
+      assertThat(screenshot.getPixel(location[0] + 50, location[1] + 50)).isEqualTo(Color.BLUE);
+      dialog.dismiss();
+    }
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O)
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  public void takeScreenshot_dimBehindWithNothingBelow_leavesTheScreenEmpty() {
+    UiAutomation uiAutomation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+    try (ActivityController<Activity> controller =
+        Robolectric.buildActivity(Activity.class).setup()) {
+      View content = new View(controller.get());
+      content.setBackgroundColor(Color.WHITE);
+      controller.get().setContentView(content);
+      controller.pause().stop();
+      View dimming = new View(controller.get());
+      dimming.setBackgroundColor(Color.BLUE);
+      WindowManager.LayoutParams params =
+          new WindowManager.LayoutParams(
+              100,
+              100,
+              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+              WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+              PixelFormat.TRANSLUCENT);
+      params.dimAmount = 0.5f;
+      controller.get().getWindowManager().addView(dimming, params);
+      ShadowLooper.idleMainLooper();
+
+      Bitmap screenshot = uiAutomation.takeScreenshot();
+
+      // The stopped activity is not drawn, so nothing is below the dimming window to dim.
+      assertThat(screenshot.getPixel(screenshot.getWidth() - 5, screenshot.getHeight() - 5))
+          .isEqualTo(Color.TRANSPARENT);
+      controller.get().getWindowManager().removeViewImmediate(dimming);
+    }
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.O)
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  public void takeScreenshot_windowWithoutDimBehind_leavesWhatIsBelow() {
+    UiAutomation uiAutomation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+    try (ActivityController<Activity> controller =
+        Robolectric.buildActivity(Activity.class).setup()) {
+      View content = new View(controller.get());
+      content.setBackgroundColor(Color.WHITE);
+      controller.get().setContentView(content);
+      View overlay = new View(controller.get());
+      overlay.setBackgroundColor(Color.BLUE);
+      WindowManager.LayoutParams params =
+          new WindowManager.LayoutParams(
+              100, 100, WindowManager.LayoutParams.TYPE_APPLICATION, 0, PixelFormat.TRANSLUCENT);
+      params.dimAmount = 0.5f;
+      controller.get().getWindowManager().addView(overlay, params);
+      ShadowLooper.idleMainLooper();
+
+      Bitmap screenshot = uiAutomation.takeScreenshot();
+
+      assertThat(screenshot.getPixel(screenshot.getWidth() - 5, screenshot.getHeight() - 5))
+          .isEqualTo(Color.WHITE);
+      controller.get().getWindowManager().removeViewImmediate(overlay);
+    }
   }
 
   @Test
