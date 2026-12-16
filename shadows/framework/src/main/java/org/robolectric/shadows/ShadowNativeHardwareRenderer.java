@@ -26,6 +26,8 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.view.Surface;
 import java.io.FileDescriptor;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
@@ -35,6 +37,7 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.nativeruntime.DefaultNativeRuntimeLoader;
 import org.robolectric.nativeruntime.HardwareRendererNatives;
 import org.robolectric.shadows.ShadowNativeHardwareRenderer.Picker;
+import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.Direct.DirectFormat;
 import org.robolectric.util.reflector.ForType;
@@ -227,6 +230,7 @@ public class ShadowNativeHardwareRenderer {
 
   @Implementation
   protected int syncAndDrawFrame(FrameInfo frameInfo) {
+    ShadowViewRootImpl.beforeRendererDraws();
     if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
       // In RUNNING mode, SystemClock.uptimeNanos() is already tied to System.nanoTime(), so no
       // clock offset adjustment is needed.
@@ -467,6 +471,7 @@ public class ShadowNativeHardwareRenderer {
     // HWUI would crash using it.
     if (RuntimeEnvironment.getApiLevel() >= CINNAMON_BUN && nativeObserver != 0) {
       reflector(HardwareRendererReflector.class).nAddObserver(nativeProxy, nativeObserver);
+      observerCounts.merge(nativeProxy, 1, Integer::sum);
     }
   }
 
@@ -474,7 +479,17 @@ public class ShadowNativeHardwareRenderer {
   protected static void nRemoveObserver(long nativeProxy, long nativeObserver) {
     if (RuntimeEnvironment.getApiLevel() >= CINNAMON_BUN && nativeObserver != 0) {
       reflector(HardwareRendererReflector.class).nRemoveObserver(nativeProxy, nativeObserver);
+      observerCounts.computeIfPresent(nativeProxy, (proxy, count) -> count > 1 ? count - 1 : null);
     }
+  }
+
+  /** The number of frame metrics observers of each renderer, by native proxy. */
+  private static final Map<Long, Integer> observerCounts = new ConcurrentHashMap<>();
+
+  /** Whether {@code renderer} has an observer of its frame metrics, which needs drawn frames. */
+  static boolean hasObservers(HardwareRenderer renderer) {
+    return observerCounts.containsKey(
+        reflector(HardwareRendererReflector.class, renderer).getNativeProxy());
   }
 
   @Implementation(maxSdk = TIRAMISU)
@@ -635,6 +650,9 @@ public class ShadowNativeHardwareRenderer {
 
   @ForType(HardwareRenderer.class)
   interface HardwareRendererReflector {
+    @Accessor("mNativeProxy")
+    long getNativeProxy();
+
     void setWideGamut(boolean isWideColorGamut);
 
     void setSurface(Surface surface);
