@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static android.content.Intent.ACTION_SCREEN_OFF;
 import static android.content.Intent.ACTION_SCREEN_ON;
+import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -9,6 +10,8 @@ import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+import static com.google.common.base.Preconditions.checkArgument;
+import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
 import static java.util.Comparator.comparing;
 import static java.util.stream.Collectors.toCollection;
@@ -26,16 +29,19 @@ import android.os.PowerManager.LowPowerStandbyPortsLock;
 import android.os.PowerManager.WakeLock;
 import android.os.SystemClock;
 import android.os.WorkSource;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
@@ -71,8 +77,10 @@ public class ShadowPowerManager {
 
   private static int thermalStatus = 0;
   // Intentionally use Object instead of PowerManager.OnThermalStatusChangedListener to avoid
-  // ClassLoader exceptions on earlier SDKs that don't have this class.
-  private static final Set<Object> thermalListeners = new HashSet<>();
+  // ClassLoader exceptions on earlier SDKs that don't have this class. Each listener is kept with
+  // the executor it is called on.
+  private static final Map<Object, Executor> thermalListeners = new LinkedHashMap<>();
+  private static float thermalHeadroom = Float.NaN;
 
   private static final Set<String> ambientDisplaySuppressionTokens =
       Collections.synchronizedSet(new HashSet<>());
@@ -223,15 +231,47 @@ public class ShadowPowerManager {
     checkState(
         listener instanceof PowerManager.OnThermalStatusChangedListener,
         "Listener must implement PowerManager.OnThermalStatusChangedListener");
-    thermalListeners.add(listener);
+    thermalListeners.putIfAbsent(listener, Runnable::run);
+  }
+
+  /**
+   * Adds a listener for thermal status changes that is called on {@code executor}.
+   *
+   * <p>As on a device, adding a listener that is already added throws {@link
+   * IllegalArgumentException}, and the new listener is sent the current status at once through its
+   * executor, as {@code ThermalManagerService.registerThermalStatusListener} does by posting the
+   * status to it as soon as it is registered.
+   */
+  @Implementation(minSdk = Q)
+  protected void addThermalStatusListener(
+      Executor executor,
+      @ClassName("android.os.PowerManager$OnThermalStatusChangedListener") Object listener) {
+    checkNotNull(listener, "listener cannot be null");
+    checkNotNull(executor, "executor cannot be null");
+    checkState(
+        listener instanceof PowerManager.OnThermalStatusChangedListener,
+        "Listener must implement PowerManager.OnThermalStatusChangedListener");
+    // Mirrors PowerManager.addThermalStatusListener(Executor, OnThermalStatusChangedListener).
+    checkArgument(
+        !thermalListeners.containsKey(listener),
+        "%s%s",
+        RuntimeEnvironment.getApiLevel() >= BAKLAVA
+            ? "Thermal status listener already registered: "
+            : "Listener already registered: ",
+        listener);
+    thermalListeners.put(listener, executor);
+    dispatchThermalStatus(listener, executor, thermalStatus);
   }
 
   /** This function gets listeners for thermal status change. */
   public ImmutableSet<Object> getThermalStatusListeners() {
-    return ImmutableSet.copyOf(thermalListeners);
+    return ImmutableSet.copyOf(thermalListeners.keySet());
   }
 
-  /** This function removes a listener for thermal status change. */
+  /**
+   * This function removes a listener for thermal status change, whether it was added with or
+   * without an executor.
+   */
   @Implementation(minSdk = Q)
   protected void removeThermalStatusListener(
       @ClassName("android.os.PowerManager$OnThermalStatusChangedListener") Object listener) {
@@ -250,10 +290,31 @@ public class ShadowPowerManager {
         thermalStatus <= PowerManager.THERMAL_STATUS_SHUTDOWN,
         "Thermal status must be no more than " + PowerManager.THERMAL_STATUS_SHUTDOWN);
     ShadowPowerManager.thermalStatus = thermalStatus;
-    for (Object listener : thermalListeners) {
-      ((PowerManager.OnThermalStatusChangedListener) listener)
-          .onThermalStatusChanged(thermalStatus);
+    // A copy, so that a listener may remove itself when it is called.
+    for (Map.Entry<Object, Executor> entry : ImmutableMap.copyOf(thermalListeners).entrySet()) {
+      dispatchThermalStatus(entry.getKey(), entry.getValue(), thermalStatus);
     }
+  }
+
+  private static void dispatchThermalStatus(Object listener, Executor executor, int status) {
+    executor.execute(() ->
+        ((PowerManager.OnThermalStatusChangedListener) listener).onThermalStatusChanged(status));
+  }
+
+  /**
+   * Returns the value set by {@link #setThermalHeadroom(float)} whatever the forecast.
+   *
+   * <p>By default it returns {@link Float#NaN}, as a device does when its thermal HAL does not
+   * support headroom.
+   */
+  @Implementation(minSdk = R)
+  protected float getThermalHeadroom(int forecastSeconds) {
+    return thermalHeadroom;
+  }
+
+  /** Sets the value returned by {@link PowerManager#getThermalHeadroom(int)}. */
+  public void setThermalHeadroom(float thermalHeadroom) {
+    ShadowPowerManager.thermalHeadroom = thermalHeadroom;
   }
 
   /** Discards the most recent {@code PowerManager.WakeLock}s */
@@ -270,6 +331,7 @@ public class ShadowPowerManager {
     ignoringBatteryOptimizations.clear();
     thermalStatus = 0;
     thermalListeners.clear();
+    thermalHeadroom = Float.NaN;
     ambientDisplaySuppressionTokens.clear();
     isAmbientDisplayAvailable = true;
     isRebootingUserspaceSupported = false;
