@@ -1,32 +1,42 @@
 package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.TIRAMISU;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.Manifest.permission;
 import android.app.Application;
+import android.app.MissingForegroundServiceTypeException;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ServiceInfo;
 import android.media.MediaScannerConnection;
 import android.os.IBinder;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(AndroidJUnit4.class)
 public class ShadowServiceTest {
+  @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
+
   private MyService service;
   private Notification.Builder notBuilder;
 
@@ -179,6 +189,110 @@ public class ShadowServiceTest {
     service.stopSelfResult(1);
     assertThat(shadowOf(service).isStoppedBySelf()).isTrue();
     assertThat(shadowOf(service).getStopSelfResultId()).isEqualTo(1);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_withoutManifestType_throws() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
+
+    assertThrows(
+        MissingForegroundServiceTypeException.class,
+        () -> service.startForeground(1, notBuilder.build()));
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_typeNotInManifest_throws() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+    shadowOf(RuntimeEnvironment.getApplication())
+        .grantPermissions(
+            permission.FOREGROUND_SERVICE_DATA_SYNC, permission.FOREGROUND_SERVICE_LOCATION);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            service.startForeground(
+                1, notBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION));
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_withoutTypePermission_throws() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+
+    assertThrows(SecurityException.class, () -> service.startForeground(1, notBuilder.build()));
+    assertThat(shadowOf(service).getLastForegroundNotification()).isNull();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_withTypePermission_starts() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+    shadowOf(RuntimeEnvironment.getApplication())
+        .grantPermissions(permission.FOREGROUND_SERVICE_DATA_SYNC);
+
+    service.startForeground(1, notBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+
+    assertThat(service.getForegroundServiceType())
+        .isEqualTo(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_withTypePermissionInManifest_starts() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+    Application application = RuntimeEnvironment.getApplication();
+    shadowOf(application.getPackageManager())
+            .getInternalMutablePackageInfo(application.getPackageName())
+            .requestedPermissions =
+        new String[] {permission.FOREGROUND_SERVICE_DATA_SYNC};
+
+    service.startForeground(1, notBuilder.build());
+
+    assertThat(shadowOf(service).getLastForegroundNotification()).isNotNull();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingT_withoutManifestType_starts() {
+    setSystemPropertyRule.set("robolectric.validateForegroundServiceTypes", "true");
+    registerService(ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
+    RuntimeEnvironment.getApplication().getApplicationInfo().targetSdkVersion = TIRAMISU;
+
+    service.startForeground(1, notBuilder.build());
+
+    assertThat(shadowOf(service).getLastForegroundNotification()).isNotNull();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void startForeground_targetingU_withoutValidationProperty_withoutManifestType_starts() {
+    targetUWithService(ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
+
+    service.startForeground(1, notBuilder.build());
+
+    assertThat(shadowOf(service).getLastForegroundNotification()).isNotNull();
+  }
+
+  private void targetUWithService(int manifestType) {
+    RuntimeEnvironment.getApplication().getApplicationInfo().targetSdkVersion = UPSIDE_DOWN_CAKE;
+    registerService(manifestType);
+  }
+
+  private void registerService(int manifestType) {
+    Application application = RuntimeEnvironment.getApplication();
+    ServiceInfo serviceInfo = new ServiceInfo();
+    serviceInfo.packageName = application.getPackageName();
+    serviceInfo.name = MyService.class.getName();
+    serviceInfo.applicationInfo = application.getApplicationInfo();
+    ReflectionHelpers.setField(serviceInfo, "mForegroundServiceType", manifestType);
+    shadowOf(application.getPackageManager()).addOrUpdateService(serviceInfo);
   }
 
   public static class MyService extends Service {
