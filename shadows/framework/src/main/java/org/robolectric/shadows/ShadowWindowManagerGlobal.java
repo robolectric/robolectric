@@ -28,6 +28,7 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Insets;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -282,6 +283,8 @@ public class ShadowWindowManagerGlobal {
 
     // TODO: Default to touch mode always.
     private boolean inTouchMode = useRealGraphics();
+    // Whether touch mode was set since the session started, by a touch or by Instrumentation.
+    private boolean inTouchModeSet;
     @Nullable protected ClipData lastDragClipData;
     @Nullable public List<Rect> systemGestureExclusionRects;
 
@@ -363,7 +366,7 @@ public class ShadowWindowManagerGlobal {
           res |= 0x8 /* ADD_FLAG_USE_BLAST */;
         }
       }
-      res |= inTouchMode ? ADD_FLAG_IN_TOUCH_MODE : 0;
+      res |= getInTouchMode() ? ADD_FLAG_IN_TOUCH_MODE : 0;
       if (addWindowResultReflector != null) {
         addWindowResultReflector.setReturnCode(res);
         addWindowResultReflector.setAppVisible((res & ADD_FLAG_APP_VISIBLE) != 0);
@@ -458,7 +461,7 @@ public class ShadowWindowManagerGlobal {
         }
       }
 
-      return inTouchMode ? RELAYOUT_RES_IN_TOUCH_MODE : 0;
+      return getInTouchMode() ? RELAYOUT_RES_IN_TOUCH_MODE : 0;
     }
 
     /** Returns the SurfaceControl of the ViewRootImpl that owns {@code window}, if any. */
@@ -527,11 +530,19 @@ public class ShadowWindowManagerGlobal {
     }
 
     public boolean getInTouchMode() {
-      return inTouchMode;
+      // WindowManagerService#addWindow reports the touch mode in ADD_FLAG_IN_TOUCH_MODE, and
+      // ViewRootImpl#performTraversals gives the default focusable view focus on the first
+      // traversal of a window that is not in touch mode. A device with no touchscreen (a TV, a car)
+      // starts out of touch mode, and enters it only on a touch or Instrumentation#setInTouchMode.
+      return inTouchMode
+          && (inTouchModeSet
+              || Resources.getSystem().getConfiguration().touchscreen
+                  != Configuration.TOUCHSCREEN_NOTOUCH);
     }
 
     public void setInTouchMode(boolean inTouchMode) {
       this.inTouchMode = inTouchMode;
+      this.inTouchModeSet = true;
     }
 
     public IBinder prepareDrag() {

@@ -1,6 +1,7 @@
 package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
+import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
@@ -27,8 +28,11 @@ import android.view.View.DragShadowBuilder;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Rule;
@@ -129,6 +133,55 @@ public class ShadowWindowManagerGlobalTest {
         Robolectric.buildActivity(DragActivity.class).setup().get().getWindow().getDecorView();
 
     assertThat(decorView.getWindowVisibility()).isEqualTo(View.GONE);
+  }
+
+  @Test
+  @Config(minSdk = O, qualifiers = "notouch")
+  @GraphicsMode(Mode.NATIVE)
+  public void noTouchscreen_windowIsAddedOutOfTouchMode() {
+    FocusableActivity activity = buildActivity(FocusableActivity.class).setup().get();
+    idleMainLooper();
+
+    assertThat(activity.getWindow().getDecorView().isInTouchMode()).isFalse();
+    assertThat(activity.first.isFocused()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = O)
+  @GraphicsMode(Mode.NATIVE)
+  public void touchscreen_windowIsAddedInTouchMode() {
+    FocusableActivity activity = buildActivity(FocusableActivity.class).setup().get();
+    idleMainLooper();
+
+    assertThat(activity.getWindow().getDecorView().isInTouchMode()).isTrue();
+    assertThat(activity.first.isFocused()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = O, qualifiers = "notouch")
+  @GraphicsMode(Mode.NATIVE)
+  public void noTouchscreen_setInTouchMode_windowIsAddedInTouchMode() {
+    InstrumentationRegistry.getInstrumentation().setInTouchMode(true);
+
+    FocusableActivity activity = buildActivity(FocusableActivity.class).setup().get();
+    idleMainLooper();
+
+    assertThat(activity.getWindow().getDecorView().isInTouchMode()).isTrue();
+    assertThat(activity.first.isFocused()).isFalse();
+  }
+
+  static final class FocusableActivity extends Activity {
+    Button first;
+
+    @Override
+    protected void onCreate(@Nullable Bundle bundle) {
+      super.onCreate(bundle);
+      LinearLayout layout = new LinearLayout(this);
+      first = new Button(this);
+      layout.addView(first);
+      layout.addView(new Button(this));
+      setContentView(layout);
+    }
   }
 
   static final class DragActivity extends Activity {
