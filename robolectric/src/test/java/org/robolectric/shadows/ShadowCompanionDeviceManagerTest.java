@@ -902,6 +902,95 @@ public class ShadowCompanionDeviceManagerTest {
   }
 
   @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testEnableSystemDataSyncForTypes_missingAssociation_throwsIllegalArgumentException() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> companionDeviceManager.enableSystemDataSyncForTypes(1, 1 << 0));
+    assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(1)).isEqualTo(0);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testEnableSystemDataSyncForTypes_unownedAssociation_throwsSecurityException() {
+    AssociationInfo info =
+        AssociationInfoBuilder.newBuilder()
+            .setId(1)
+            .setPackageName("com.other.package")
+            .setDeviceMacAddress(MAC_ADDRESS)
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info);
+
+    assertThrows(
+        SecurityException.class,
+        () -> companionDeviceManager.enableSystemDataSyncForTypes(1, 1 << 0));
+    assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(1)).isEqualTo(0);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDisableSystemDataSyncForTypes_clearsFlag() {
+    shadowCompanionDeviceManager.addAssociation(MAC_ADDRESS);
+    int id = shadowCompanionDeviceManager.getMyAssociations().get(0).getId();
+    int flag = 1 << 0;
+    companionDeviceManager.enableSystemDataSyncForTypes(id, flag);
+
+    companionDeviceManager.disableSystemDataSyncForTypes(id, flag);
+
+    assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(id)).isEqualTo(0);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDisableSystemDataSyncForTypes_multipleFlags_clearsSpecifiedFlagOnly() {
+    shadowCompanionDeviceManager.addAssociation(MAC_ADDRESS);
+    int id = shadowCompanionDeviceManager.getMyAssociations().get(0).getId();
+    int flagOne = 1 << 0;
+    int flagTwo = 1 << 1;
+    companionDeviceManager.enableSystemDataSyncForTypes(id, flagOne | flagTwo);
+
+    companionDeviceManager.disableSystemDataSyncForTypes(id, flagOne);
+
+    assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(id)).isEqualTo(flagTwo);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDisableSystemDataSyncForTypes_noFlagsSet_remainsZero() {
+    shadowCompanionDeviceManager.addAssociation(MAC_ADDRESS);
+    int id = shadowCompanionDeviceManager.getMyAssociations().get(0).getId();
+
+    companionDeviceManager.disableSystemDataSyncForTypes(id, 1 << 0);
+
+    assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(id)).isEqualTo(0);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void
+      testDisableSystemDataSyncForTypes_missingAssociation_throwsIllegalArgumentException() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> companionDeviceManager.disableSystemDataSyncForTypes(1, 1 << 0));
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDisableSystemDataSyncForTypes_unownedAssociation_throwsSecurityException() {
+    AssociationInfo info =
+        AssociationInfoBuilder.newBuilder()
+            .setId(1)
+            .setPackageName("com.other.package")
+            .setDeviceMacAddress(MAC_ADDRESS)
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info);
+
+    assertThrows(
+        SecurityException.class,
+        () -> companionDeviceManager.disableSystemDataSyncForTypes(1, 1 << 0));
+  }
+
+  @Test
   public void testGetSystemDataSyncFlags_noAssociation_returnsZero() {
     assertThat(shadowCompanionDeviceManager.getSystemDataSyncFlags(1)).isEqualTo(0);
   }
