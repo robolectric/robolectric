@@ -33,6 +33,7 @@ import android.view.WindowManagerGlobal;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.internal.ActivityInstantiator;
 import org.robolectric.android.internal.WindowConfigurations;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
@@ -560,8 +561,7 @@ public class ActivityController<T extends Activity>
       final boolean wasResumed = currentState == LifecycleState.RESUMED;
       final boolean wasVisible = this.activityReflector.getWindowAdded();
       final Bundle recreatedActivityOptions = getRecreatedActivityOptions();
-      @SuppressWarnings("unchecked")
-      final T recreatedActivity = (T) ReflectionHelpers.callConstructor(component.getClass());
+      final T recreatedActivity = newActivityInstance();
       final org.robolectric.shadows.ActivityReflector activityReflector =
           reflector(org.robolectric.shadows.ActivityReflector.class, recreatedActivity);
 
@@ -787,7 +787,7 @@ public class ActivityController<T extends Activity>
     Bundle recreatedActivityOptions = getRecreatedActivityOptions();
     destroy();
 
-    component = (T) ReflectionHelpers.callConstructor(component.getClass());
+    component = newActivityInstance();
     activityReflector = reflector(org.robolectric.shadows.ActivityReflector.class, component);
     attached = false;
     attach(recreatedActivityOptions, lastNonConfigurationInstances, overrideConfig);
@@ -865,6 +865,13 @@ public class ActivityController<T extends Activity>
 
   private int getDisplayId() {
     return component.getWindowManager().getDefaultDisplay().getDisplayId();
+  }
+
+  /** A new instance of the activity's class for a recreation, made as the first one was. */
+  @SuppressWarnings("unchecked")
+  private T newActivityInstance() {
+    return (T)
+        ActivityInstantiator.instantiateActivity(component.getClass(), component.getIntent());
   }
 
   /** Returns options that launch a recreated activity on its display, if it is on another one. */
