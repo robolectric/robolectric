@@ -676,7 +676,11 @@ public final class ShadowPausedLooper extends ShadowLooper {
       do {
         msg = getNextExecutableMessage();
         if (msg == null) {
-          throw new IllegalStateException("Runnable is not in the queue");
+          if (looperMode() != LooperMode.Mode.INSTRUMENTATION_TEST) {
+            throw new IllegalStateException("Runnable is not in the queue");
+          } else {
+            break;
+          }
         }
         if (msg.getCallback() == runnable) {
           foundRunnable = true;
@@ -741,7 +745,11 @@ public final class ShadowPausedLooper extends ShadowLooper {
       do {
         msg = getNextExecutableMessage();
         if (msg == null) {
-          throw new IllegalStateException("Runnable is not in the queue");
+          if (looperMode() != LooperMode.Mode.INSTRUMENTATION_TEST) {
+            throw new IllegalStateException("Runnable is not in the queue");
+          } else {
+            break;
+          }
         }
         if (msg.getCallback() == runnable) {
           foundRunnable = true;
