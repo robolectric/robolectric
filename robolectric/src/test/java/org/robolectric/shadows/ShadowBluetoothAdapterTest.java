@@ -23,6 +23,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest.permission;
 import android.app.Application;
 import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothHeadset;
@@ -31,7 +32,9 @@ import android.bluetooth.BluetoothProfile.ServiceListener;
 import android.bluetooth.BluetoothSocket;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.BluetoothLeScanner;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Looper;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.time.Duration;
@@ -40,11 +43,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
@@ -62,6 +67,8 @@ public class ShadowBluetoothAdapterTest {
   private static final UUID UUID4 = UUID.fromString("468c2e72-8d89-43e3-b153-940c8ddee1da");
   private static final UUID UUID5 = UUID.fromString("19ad4589-af27-4ccc-8cfb-de1bf2212298");
   private static final Intent testIntent = new Intent("com.test.action.DUMMY_ACTION");
+
+  @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
 
   private BluetoothAdapter bluetoothAdapter;
 
@@ -216,6 +223,87 @@ public class ShadowBluetoothAdapterTest {
     shadowOf(bluetoothAdapter).setEnabled(true);
     bluetoothAdapter.disable();
     assertThat(bluetoothAdapter.isEnabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void enable_targetingT_withoutRestrictionProperty_isAllowed() {
+    getApplicationContext().getApplicationInfo().targetSdkVersion = TIRAMISU;
+
+    assertThat(bluetoothAdapter.enable()).isTrue();
+    assertThat(bluetoothAdapter.isEnabled()).isTrue();
+    assertThat(bluetoothAdapter.disable()).isTrue();
+    assertThat(bluetoothAdapter.isEnabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void enable_targetingT_isRefused() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    getApplicationContext().getApplicationInfo().targetSdkVersion = TIRAMISU;
+
+    assertThat(bluetoothAdapter.enable()).isFalse();
+    assertThat(bluetoothAdapter.isEnabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void disable_targetingT_isRefused() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    getApplicationContext().getApplicationInfo().targetSdkVersion = TIRAMISU;
+    shadowOf(bluetoothAdapter).setEnabled(true);
+
+    assertThat(bluetoothAdapter.disable()).isFalse();
+    assertThat(bluetoothAdapter.isEnabled()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void enable_targetingT_asSystemApp_isAllowed() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    Application application = getApplicationContext();
+    application.getApplicationInfo().targetSdkVersion = TIRAMISU;
+    application.getApplicationInfo().flags |= ApplicationInfo.FLAG_SYSTEM;
+
+    assertThat(bluetoothAdapter.enable()).isTrue();
+    assertThat(bluetoothAdapter.isEnabled()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void disable_targetingT_asUpdatedSystemApp_isAllowed() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    Application application = getApplicationContext();
+    application.getApplicationInfo().targetSdkVersion = TIRAMISU;
+    application.getApplicationInfo().flags |= ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+    shadowOf(bluetoothAdapter).setEnabled(true);
+
+    assertThat(bluetoothAdapter.disable()).isTrue();
+    assertThat(bluetoothAdapter.isEnabled()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void enable_targetingT_withNetworkSettingsPermission_isAllowed() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    Application application = getApplicationContext();
+    application.getApplicationInfo().targetSdkVersion = TIRAMISU;
+    shadowOf(application).grantPermissions(android.Manifest.permission.NETWORK_SETTINGS);
+
+    assertThat(bluetoothAdapter.enable()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void enable_targetingT_asDeviceOwner_isAllowed() {
+    setSystemPropertyRule.set("robolectric.restrictBluetoothEnableDisable", "true");
+    Application application = getApplicationContext();
+    application.getApplicationInfo().targetSdkVersion = TIRAMISU;
+    shadowOf(application.getSystemService(DevicePolicyManager.class))
+        .setDeviceOwner(new ComponentName(application, "Admin"));
+
+    assertThat(bluetoothAdapter.enable()).isTrue();
+    assertThat(bluetoothAdapter.isEnabled()).isTrue();
   }
 
   @Test
