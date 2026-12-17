@@ -543,19 +543,25 @@ public class ShadowContextImpl {
 
   @Implementation
   public File getDatabasePath(String name) {
+    File databaseFile;
     // Windows is an abomination.
     if (File.separatorChar == '\\' && Paths.get(name).isAbsolute()) {
       String dirPath = name.substring(0, name.lastIndexOf(File.separatorChar));
       File dir = new File(dirPath);
       name = name.substring(name.lastIndexOf(File.separatorChar));
-      File f = new File(dir, name);
+      databaseFile = new File(dir, name);
       if (!dir.isDirectory() && dir.mkdir()) {
         FileUtils.setPermissions(dir.getPath(), 505, -1, -1);
       }
-      return f;
     } else {
-      return reflector(ContextImplReflector.class, realContextImpl).getDatabasePath(name);
+      databaseFile = reflector(ContextImplReflector.class, realContextImpl).getDatabasePath(name);
     }
+
+    File parent = databaseFile.getParentFile();
+    if (parent != null && !parent.isDirectory()) {
+      parent.mkdirs();
+    }
+    return databaseFile;
   }
 
   @Implementation
