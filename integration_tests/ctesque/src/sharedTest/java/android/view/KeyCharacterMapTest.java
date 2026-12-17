@@ -61,6 +61,61 @@ public final class KeyCharacterMapTest {
   }
 
   @Test
+  public void testGetWithCapsLock() {
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_A, KeyEvent.META_CAPS_LOCK_ON)).isEqualTo('A');
+    assertThat(
+            keyCharacterMap.get(
+                KeyEvent.KEYCODE_A, KeyEvent.META_CAPS_LOCK_ON | KeyEvent.META_SHIFT_ON))
+        .isEqualTo('a');
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_1, KeyEvent.META_CAPS_LOCK_ON)).isEqualTo('1');
+    assertThat(
+            keyCharacterMap.get(
+                KeyEvent.KEYCODE_1, KeyEvent.META_CAPS_LOCK_ON | KeyEvent.META_SHIFT_ON))
+        .isEqualTo('!');
+  }
+
+  @Test
+  public void testGetWithAlt() {
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_C, KeyEvent.META_ALT_ON)).isEqualTo('\u00e7');
+    assertThat(
+            keyCharacterMap.get(KeyEvent.KEYCODE_C, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON))
+        .isEqualTo('\u00c7');
+    assertThat(
+            keyCharacterMap.get(
+                KeyEvent.KEYCODE_C, KeyEvent.META_ALT_ON | KeyEvent.META_CAPS_LOCK_ON))
+        .isEqualTo('\u00c7');
+    assertThat(
+            keyCharacterMap.get(
+                KeyEvent.KEYCODE_C,
+                KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON | KeyEvent.META_CAPS_LOCK_ON))
+        .isEqualTo('\u00e7');
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_S, KeyEvent.META_ALT_ON)).isEqualTo('\u00df');
+    assertThat(keyCharacterMap.get(KeyEvent.KEYCODE_6, KeyEvent.META_ALT_ON)).isEqualTo(0);
+  }
+
+  @Test
+  public void testGetWithAlt_givesDeadKeys() {
+    assertThat(deadChar(KeyEvent.KEYCODE_E, KeyEvent.META_ALT_ON, 'e')).isEqualTo('\u00e9');
+    assertThat(deadChar(KeyEvent.KEYCODE_E, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, 'E'))
+        .isEqualTo('\u00c9');
+    assertThat(deadChar(KeyEvent.KEYCODE_I, KeyEvent.META_ALT_ON, 'i')).isEqualTo('\u00ee');
+    assertThat(deadChar(KeyEvent.KEYCODE_N, KeyEvent.META_ALT_ON, 'n')).isEqualTo('\u00f1');
+    assertThat(deadChar(KeyEvent.KEYCODE_U, KeyEvent.META_ALT_ON, 'u')).isEqualTo('\u00fc');
+    assertThat(deadChar(KeyEvent.KEYCODE_6, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, 'o'))
+        .isEqualTo('\u00f4');
+    assertThat(deadChar(KeyEvent.KEYCODE_GRAVE, KeyEvent.META_ALT_ON, 'a')).isEqualTo('\u00e0');
+    assertThat(deadChar(KeyEvent.KEYCODE_GRAVE, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, 'a'))
+        .isEqualTo('\u00e3');
+  }
+
+  /** Types the dead key the given key and meta state give, followed by the given letter. */
+  private int deadChar(int keyCode, int metaState, char letter) {
+    int accent = keyCharacterMap.get(keyCode, metaState);
+    assertThat(accent & KeyCharacterMap.COMBINING_ACCENT).isNotEqualTo(0);
+    return KeyCharacterMap.getDeadChar(accent & KeyCharacterMap.COMBINING_ACCENT_MASK, letter);
+  }
+
+  @Test
   public void testUnicodeCharOfCtrlChord_isZero() {
     KeyEvent event =
         new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON);
