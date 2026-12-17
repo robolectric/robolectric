@@ -215,6 +215,7 @@ public class ShadowPixelCopy {
   private static void captureImageFromSurfaceOnMainThread(
       Surface surface, Bitmap destBitmap, @Nullable Rect srcRect) {
     checkState(Looper.getMainLooper().isCurrentThread());
+    ShadowViewRootImpl.rasterizeWindowsForCapture();
 
     ShadowNativeSurface shadowSurface = Shadow.extract(surface);
     ImageReader imageReader = shadowSurface.getContainerImageReader();
