@@ -59,6 +59,11 @@ final class FakeAdvertisingSets {
     return UNKNOWN_ADVERTISER_ID;
   }
 
+  /** Returns the number of advertising sets that were started and not stopped yet. */
+  static synchronized int getStartedCount() {
+    return callbacks.size();
+  }
+
   /** Reports that the advertising set was stopped, if it was started. */
   static void stopAndReport(IAdvertisingSetCallback callback) {
     int advertiserId = stop(callback);

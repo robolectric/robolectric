@@ -541,6 +541,55 @@ public class ShadowBluetoothLeAdvertiserTest {
   }
 
   @Test
+  public void getAdvertisingSetRequestCount_neverStartedAdvertising() {
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(0);
+  }
+
+  @Test
+  public void getAdvertisingSetRequestCount_countsLegacyAdvertisements() {
+    bluetoothLeAdvertiser.startAdvertising(advertiseSettings1, advertiseData1, advertiseCallback1);
+    bluetoothLeAdvertiser.startAdvertising(advertiseSettings2, advertiseData2, advertiseCallback2);
+    idleMainLooper();
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(2);
+
+    bluetoothLeAdvertiser.stopAdvertising(advertiseCallback1);
+    idleMainLooper();
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(1);
+  }
+
+  @Test
+  public void getAdvertisingSetRequestCount_countsEachAdvertisingSet() {
+    AdvertisingSetCallback otherAdvertisingSetCallback = new AdvertisingSetCallback() {};
+    bluetoothLeAdvertiser.startAdvertisingSet(
+        buildAdvertisingSetParams(
+            true, true, true, BluetoothDevice.PHY_LE_1M, BluetoothDevice.PHY_LE_1M),
+        advertiseData1,
+        null,
+        null,
+        null,
+        advertisingSetCallback);
+    bluetoothLeAdvertiser.startAdvertisingSet(
+        buildAdvertisingSetParams(
+            true, true, true, BluetoothDevice.PHY_LE_1M, BluetoothDevice.PHY_LE_1M),
+        advertiseData2,
+        null,
+        null,
+        null,
+        otherAdvertisingSetCallback);
+    idleMainLooper();
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(2);
+
+    bluetoothLeAdvertiser.stopAdvertisingSet(otherAdvertisingSetCallback);
+    idleMainLooper();
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(1);
+
+    bluetoothLeAdvertiser.stopAdvertisingSet(advertisingSetCallback);
+    idleMainLooper();
+    assertThat(advertisingSetStopped).isTrue();
+    assertThat(shadowOf(bluetoothLeAdvertiser).getAdvertisingSetRequestCount()).isEqualTo(0);
+  }
+
+  @Test
   @Config(minSdk = UPSIDE_DOWN_CAKE)
   public void startAdvertisingSet() {
     bluetoothLeAdvertiser.startAdvertisingSet(
