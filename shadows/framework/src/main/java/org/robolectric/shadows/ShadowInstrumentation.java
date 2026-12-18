@@ -90,6 +90,10 @@ public class ShadowInstrumentation {
   @RealObject protected Instrumentation realObject;
 
   private final List<Intent> startedActivities = Collections.synchronizedList(new ArrayList<>());
+
+  @GuardedBy("startedActivities")
+  private final List<UserHandle> startedActivityUsers = new ArrayList<>();
+
   private final List<IntentForResult> startedActivitiesForResults =
       Collections.synchronizedList(new ArrayList<>());
   private final Map<FilterComparison, TargetAndRequestCode> intentRequestCodeMap =
@@ -153,16 +157,77 @@ public class ShadowInstrumentation {
 
   @Implementation
   protected ActivityResult execStartActivity(
-      Context who,
+      @Nullable Context who,
       IBinder contextThread,
       IBinder token,
       Activity target,
       Intent intent,
       int requestCode,
       Bundle options) {
+    return execStartActivityInternal(
+        who, contextThread, token, target, intent, requestCode, options, /* user= */ null);
+  }
 
+  @Implementation
+  protected ActivityResult execStartActivity(
+      @Nullable Context who,
+      IBinder contextThread,
+      IBinder token,
+      String target,
+      Intent intent,
+      int requestCode,
+      Bundle options) {
+    return execStartActivityInternal(
+        who, contextThread, token, target, intent, requestCode, options, /* user= */ null);
+  }
+
+  /**
+   * Behaves as {@link #execStartActivity(Context, IBinder, IBinder, Activity, Intent, int, Bundle)}
+   * and records the target {@link UserHandle}.
+   */
+  @Implementation(maxSdk = N_MR1)
+  protected ActivityResult execStartActivity(
+      @Nullable Context who,
+      IBinder contextThread,
+      IBinder token,
+      Activity resultWho,
+      Intent intent,
+      int requestCode,
+      Bundle options,
+      UserHandle user) {
+    return execStartActivityInternal(
+        who, contextThread, token, resultWho, intent, requestCode, options, user);
+  }
+
+  /**
+   * Behaves as {@link #execStartActivity(Context, IBinder, IBinder, String, Intent, int, Bundle)}
+   * and records the target {@link UserHandle}.
+   */
+  @Implementation(minSdk = O)
+  protected ActivityResult execStartActivity(
+      @Nullable Context who,
+      IBinder contextThread,
+      IBinder token,
+      String resultWho,
+      Intent intent,
+      int requestCode,
+      Bundle options,
+      UserHandle user) {
+    return execStartActivityInternal(
+        who, contextThread, token, resultWho, intent, requestCode, options, user);
+  }
+
+  private ActivityResult execStartActivityInternal(
+      @Nullable Context who,
+      IBinder contextThread,
+      IBinder token,
+      Activity target,
+      Intent intent,
+      int requestCode,
+      Bundle options,
+      @Nullable UserHandle user) {
     verifyActivityInManifest(intent);
-    logStartedActivity(intent, null, requestCode, options);
+    logStartedActivity(intent, null, requestCode, options, resolveUserHandle(who, user));
 
     if (who == null) {
       return null;
@@ -171,57 +236,31 @@ public class ShadowInstrumentation {
         .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
   }
 
-  @Implementation
-  protected ActivityResult execStartActivity(
-      Context who,
+  private ActivityResult execStartActivityInternal(
+      @Nullable Context who,
       IBinder contextThread,
       IBinder token,
       String target,
       Intent intent,
       int requestCode,
-      Bundle options) {
+      Bundle options,
+      @Nullable UserHandle user) {
     verifyActivityInManifest(intent);
-    logStartedActivity(intent, target, requestCode, options);
+    logStartedActivity(intent, target, requestCode, options, resolveUserHandle(who, user));
 
+    if (who == null) {
+      return null;
+    }
     return reflector(InstrumentationReflector.class, realObject)
         .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
   }
 
-  /**
-   * Behaves as {@link #execStartActivity(Context, IBinder, IBinder, Activity, Intent, int,
-   * Bundle)}.
-   *
-   * <p>Currently ignores the user.
-   */
-  @Implementation(maxSdk = N_MR1)
-  protected ActivityResult execStartActivity(
-      Context who,
-      IBinder contextThread,
-      IBinder token,
-      Activity resultWho,
-      Intent intent,
-      int requestCode,
-      Bundle options,
-      UserHandle user) {
-    return execStartActivity(who, contextThread, token, resultWho, intent, requestCode, options);
-  }
-
-  /**
-   * Behaves as {@link #execStartActivity(Context, IBinder, IBinder, String, Intent, int, Bundle)}.
-   *
-   * <p>Currently ignores the user.
-   */
-  @Implementation(minSdk = O)
-  protected ActivityResult execStartActivity(
-      Context who,
-      IBinder contextThread,
-      IBinder token,
-      String resultWho,
-      Intent intent,
-      int requestCode,
-      Bundle options,
-      UserHandle user) {
-    return execStartActivity(who, contextThread, token, resultWho, intent, requestCode, options);
+  @Nullable
+  private static UserHandle resolveUserHandle(@Nullable Context who, @Nullable UserHandle user) {
+    if (user != null) {
+      return user;
+    }
+    return who != null ? UserHandle.of(who.getUserId()) : null;
   }
 
   @Implementation
@@ -244,8 +283,16 @@ public class ShadowInstrumentation {
     return uiAutomation;
   }
 
-  private void logStartedActivity(Intent intent, String target, int requestCode, Bundle options) {
-    startedActivities.add(intent);
+  private void logStartedActivity(
+      Intent intent,
+      String target,
+      int requestCode,
+      Bundle options,
+      @Nullable UserHandle userHandle) {
+    synchronized (startedActivities) {
+      startedActivities.add(intent);
+      startedActivityUsers.add(userHandle);
+    }
     intentRequestCodeMap.put(
         new FilterComparison(intent), new TargetAndRequestCode(target, requestCode));
     startedActivitiesForResults.add(new IntentForResult(intent, requestCode, options));
@@ -571,18 +618,47 @@ public class ShadowInstrumentation {
   }
 
   Intent getNextStartedActivity() {
-    if (startedActivities.isEmpty()) {
-      return null;
-    } else {
-      return startedActivities.remove(startedActivities.size() - 1);
+    synchronized (startedActivities) {
+      if (startedActivities.isEmpty()) {
+        return null;
+      }
+      int lastIndex = startedActivities.size() - 1;
+      startedActivityUsers.remove(lastIndex);
+      return startedActivities.remove(lastIndex);
     }
   }
 
   Intent peekNextStartedActivity() {
-    if (startedActivities.isEmpty()) {
-      return null;
-    } else {
+    synchronized (startedActivities) {
+      if (startedActivities.isEmpty()) {
+        return null;
+      }
       return startedActivities.get(startedActivities.size() - 1);
+    }
+  }
+
+  @Nullable
+  Intent getNextStartedActivityForUser(UserHandle userHandle) {
+    synchronized (startedActivities) {
+      for (int i = startedActivities.size() - 1; i >= 0; i--) {
+        if (Objects.equals(startedActivityUsers.get(i), userHandle)) {
+          startedActivityUsers.remove(i);
+          return startedActivities.remove(i);
+        }
+      }
+      return null;
+    }
+  }
+
+  @Nullable
+  Intent peekNextStartedActivityForUser(UserHandle userHandle) {
+    synchronized (startedActivities) {
+      for (int i = startedActivities.size() - 1; i >= 0; i--) {
+        if (Objects.equals(startedActivityUsers.get(i), userHandle)) {
+          return startedActivities.get(i);
+        }
+      }
+      return null;
     }
   }
 
@@ -593,7 +669,10 @@ public class ShadowInstrumentation {
    * int, Bundle)}.
    */
   void clearNextStartedActivities() {
-    startedActivities.clear();
+    synchronized (startedActivities) {
+      startedActivities.clear();
+      startedActivityUsers.clear();
+    }
     startedActivitiesForResults.clear();
   }
 
@@ -1236,6 +1315,26 @@ public class ShadowInstrumentation {
         Intent intent,
         int requestCode,
         Bundle options);
+
+    ActivityResult execStartActivity(
+        Context who,
+        IBinder contextThread,
+        IBinder token,
+        Activity target,
+        Intent intent,
+        int requestCode,
+        Bundle options,
+        UserHandle user);
+
+    ActivityResult execStartActivity(
+        Context who,
+        IBinder contextThread,
+        IBinder token,
+        String target,
+        Intent intent,
+        int requestCode,
+        Bundle options,
+        UserHandle user);
   }
 
   private static final class BroadcastResultHolder {

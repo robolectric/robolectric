@@ -10,7 +10,9 @@ import static org.robolectric.shadow.api.Shadow.directlyOn;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.annotation.RequiresPermission;
+import android.app.Activity;
 import android.app.ActivityThread;
+import android.app.Instrumentation;
 import android.app.LoadedApk;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -55,6 +57,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowInstrumentation.InstrumentationReflector;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.Direct;
@@ -486,14 +489,40 @@ public class ShadowContextImpl {
   }
 
   /**
-   * Behaves as {@link android.app.ContextImpl#startActivity(Intent, Bundle)}. The user parameter is
-   * ignored.
+   * Dispatches to {@link Instrumentation#execStartActivity} with {@code user} so started activities
+   * can be inspected via {@link ShadowContextWrapper#getNextStartedActivity()} and {@link
+   * ShadowContextWrapper#getNextStartedActivityForUser(UserHandle)}.
    */
   @Implementation
   protected void startActivityAsUser(Intent intent, Bundle options, UserHandle user) {
-    // TODO: Remove this once {@link com.android.server.wmActivityTaskManagerService} is
+    // TODO: Remove this once {@link com.android.server.wm.ActivityTaskManagerService} is
     // properly shadowed.
-    reflector(ContextImplReflector.class, realContextImpl).startActivity(intent, options);
+    ActivityThread activityThread = (ActivityThread) RuntimeEnvironment.getActivityThread();
+    Instrumentation instrumentation = activityThread.getInstrumentation();
+    Context outerContext = reflector(ContextImplReflector.class, realContextImpl).getOuterContext();
+    if (RuntimeEnvironment.getApiLevel() >= O) {
+      reflector(InstrumentationReflector.class, instrumentation)
+          .execStartActivity(
+              outerContext,
+              activityThread.getApplicationThread(),
+              /* token= */ null,
+              /* target= */ (String) null,
+              intent,
+              /* requestCode= */ -1,
+              options,
+              user);
+    } else {
+      reflector(InstrumentationReflector.class, instrumentation)
+          .execStartActivity(
+              outerContext,
+              activityThread.getApplicationThread(),
+              /* token= */ null,
+              /* target= */ (Activity) null,
+              intent,
+              /* requestCode= */ -1,
+              options,
+              user);
+    }
   }
 
   /**
@@ -628,6 +657,8 @@ public class ShadowContextImpl {
         Configuration overrideConfiguration);
 
     void setOuterContext(Context context);
+
+    Context getOuterContext();
 
     @Direct
     Object getSystemService(String name);

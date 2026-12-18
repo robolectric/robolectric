@@ -38,9 +38,13 @@ import android.widget.FrameLayout;
 import android.widget.RemoteViews;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.runner.intent.IntentCallback;
+import androidx.test.runner.intent.IntentMonitorRegistry;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.R;
@@ -575,14 +579,83 @@ public class ShadowContextImplTest {
 
   @Test
   public void startActivityAsUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    UserHandle otherUser = UserHandle.of(11);
     Intent intent = new Intent();
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     Bundle options = new Bundle();
 
-    context.startActivityAsUser(intent, options, Process.myUserHandle());
+    context.startActivityAsUser(intent, options, targetUser);
 
-    Intent launchedActivityIntent = shadowOf(context).getNextStartedActivity();
-    assertThat(launchedActivityIntent).isEqualTo(intent);
+    assertThat(shadowOf(context).peekNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+    assertThat(shadowOf(context).peekNextStartedActivity()).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(otherUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
+  }
+
+  @Test
+  public void startActivityAsUser_withoutNewTaskFlag_recordsTargetUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent("com.example.ACTION");
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void startActivityAsUser_signalsIntentMonitor() {
+    List<Intent> signaledIntents = new ArrayList<>();
+    IntentCallback callback = signaledIntents::add;
+    IntentMonitorRegistry.getInstance().addIntentCallback(callback);
+    try {
+      Intent intent = new Intent("com.example.ACTION");
+
+      context.startActivityAsUser(intent, /* options= */ null, UserHandle.of(10));
+
+      assertThat(signaledIntents).hasSize(1);
+      assertThat(signaledIntents.get(0).getAction()).isEqualTo("com.example.ACTION");
+    } finally {
+      IntentMonitorRegistry.getInstance().removeIntentCallback(callback);
+    }
+  }
+
+  @Test
+  public void startActivityAsUser_consumedViaGetNextStartedActivity_alsoConsumesForUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+
+    assertThat(shadowOf(context).getNextStartedActivity()).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+  }
+
+  @Test
+  public void startActivity_recordsCallingContextUser() {
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivity(intent);
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(UserHandle.of(10))).isNull();
+    assertThat(shadowOf(context).getNextStartedActivityForUser(Process.myUserHandle()))
+        .isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
+  }
+
+  @Test
+  public void clearNextStartedActivities_clearsPerUserActivities() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+    shadowOf(context).clearNextStartedActivities();
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
   }
 
   @Test
