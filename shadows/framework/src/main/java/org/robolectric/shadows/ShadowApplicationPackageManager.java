@@ -765,15 +765,16 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
 
         return ImmutableList.of();
       } else {
+        Intent resolveIntent = intent.getSelector() != null ? intent.getSelector() : intent;
         List<ResolveInfo> resolveInfoList = new ArrayList<>();
         Map<ComponentName, List<IntentFilter>> filtersForPackage =
-            mapForPackage(filters, intent.getPackage());
+            mapForPackage(filters, resolveIntent.getPackage());
         components:
         for (Map.Entry<ComponentName, List<IntentFilter>> componentEntry :
             filtersForPackage.entrySet()) {
           ComponentName componentName = componentEntry.getKey();
           for (IntentFilter filter : componentEntry.getValue()) {
-            int match = matchIntentFilter(intent, filter);
+            int match = matchIntentFilter(resolveIntent, filter);
             if (match > 0) {
               PackageInfo packageInfo = packageInfos.get(componentName.getPackageName());
               I[] componentInfoArray = componentsInPackage.apply(packageInfo);
