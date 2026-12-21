@@ -21,6 +21,42 @@
         android:name="android.server.wm.multidisplay.MultiDisplayPolicyTests$ResizeableActivity"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|colorMode|density|touchscreen"
         android:exported="false" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$FirstActivity"
+        android:exported="false" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$SecondActivity"
+        android:exported="false" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$ThirdActivity"
+        android:exported="false" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$SingleTopActivity"
+        android:exported="false"
+        android:launchMode="singleTop" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$SingleTaskActivity"
+        android:exported="false"
+        android:launchMode="singleTask" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$SingleInstanceActivity"
+        android:exported="false"
+        android:launchMode="singleInstance" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$SingleInstancePerTaskActivity"
+        android:exported="false"
+        android:launchMode="singleInstancePerTask" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$NoHistoryActivity"
+        android:exported="false"
+        android:noHistory="true" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$TrampolineActivity"
+        android:exported="false" />
+    <activity
+        android:name="android.server.wm.lifecycle.ActivityLifecycleClientTestBase$OtherAffinityActivity"
+        android:exported="false"
+        android:taskAffinity="android.server.wm.lifecycle.other" />
     <provider
         android:name="org.robolectric.integrationtests.ctesque.EmptyContentProvider"
         android:authorities="org.robolectric.integrationtests.ctesque.empty"

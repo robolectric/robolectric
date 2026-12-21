@@ -125,6 +125,14 @@ public class ShadowInstrumentation {
   private boolean unbindServiceCallsOnServiceDisconnected = true;
   @Nullable private UiAutomation uiAutomation;
   private final RealBoundServices realBoundServices = new RealBoundServices();
+  @Nullable private ActivityTaskSupervisor activityTaskSupervisor;
+
+  ActivityTaskSupervisor getActivityTaskSupervisor() {
+    if (activityTaskSupervisor == null) {
+      activityTaskSupervisor = ActivityTaskSupervisor.create();
+    }
+    return activityTaskSupervisor;
+  }
 
   @Implementation
   protected void execStartActivities(
@@ -155,8 +163,14 @@ public class ShadowInstrumentation {
     if (who == null) {
       return null;
     }
-    return reflector(InstrumentationReflector.class, realObject)
-        .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
+    ActivityResult result =
+        reflector(InstrumentationReflector.class, realObject)
+            .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
+    if (result == null && ActivityTaskSupervisor.isEnabled()) {
+      getActivityTaskSupervisor()
+          .tryStartActivity(who, target, /* resultWho= */ null, intent, requestCode, options);
+    }
+    return result;
   }
 
   @Implementation
@@ -171,8 +185,15 @@ public class ShadowInstrumentation {
     verifyActivityInManifest(intent);
     logStartedActivity(intent, target, requestCode, options);
 
-    return reflector(InstrumentationReflector.class, realObject)
-        .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
+    ActivityResult result =
+        reflector(InstrumentationReflector.class, realObject)
+            .execStartActivity(who, contextThread, token, target, intent, requestCode, options);
+    if (result == null && ActivityTaskSupervisor.isEnabled()) {
+      Activity callingActivity = who instanceof Activity ? (Activity) who : null;
+      getActivityTaskSupervisor()
+          .tryStartActivity(who, callingActivity, target, intent, requestCode, options);
+    }
+    return result;
   }
 
   /**

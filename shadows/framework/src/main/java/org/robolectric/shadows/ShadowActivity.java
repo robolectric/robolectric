@@ -106,6 +106,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   private SpannableStringBuilder mDefaultKeySsb = null;
   private int streamType = -1;
   private boolean mIsTaskRoot = true;
+  private boolean isTaskRootOverridden = false;
   private Menu optionsMenu;
   private ComponentName callingActivity;
   private PermissionsRequest lastRequestedPermission;
@@ -395,18 +396,30 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   protected void finish() {
     // Sets the mFinished field in the real activity so NoDisplay activities can be tested.
     reflector(ActivityReflector.class, realActivity).setFinished(true);
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      supervisor.finish(realActivity);
+    }
   }
 
   @Implementation
   protected void finishAndRemoveTask() {
     // Sets the mFinished field in the real activity so NoDisplay activities can be tested.
     reflector(ActivityReflector.class, realActivity).setFinished(true);
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      supervisor.finishAndRemoveTask(realActivity);
+    }
   }
 
   @Implementation
   protected void finishAffinity() {
     // Sets the mFinished field in the real activity so NoDisplay activities can be tested.
     reflector(ActivityReflector.class, realActivity).setFinished(true);
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      supervisor.finishAffinity(realActivity);
+    }
   }
 
   public void resetIsFinishing() {
@@ -492,6 +505,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
 
   @Implementation
   protected int getTaskId() {
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      return supervisor.getTaskId(realActivity);
+    }
     return 0;
   }
 
@@ -700,6 +717,22 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   /** For internal use only. Not for public use. */
   public <T extends Activity> void attachController(ActivityController controller) {
     this.controller = controller;
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      supervisor.registerExternalActivity(controller);
+    }
+  }
+
+  @Nullable
+  private ActivityTaskSupervisor getActivityTaskSupervisor() {
+    if (!ActivityTaskSupervisor.isEnabled()) {
+      return null;
+    }
+    Instrumentation instrumentation = ShadowInstrumentation.getInstrumentation();
+    if (instrumentation == null) {
+      return null;
+    }
+    return ((ShadowInstrumentation) Shadow.extract(instrumentation)).getActivityTaskSupervisor();
   }
 
   @Nullable
@@ -801,11 +834,18 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   }
 
   public void setIsTaskRoot(boolean isRoot) {
+    isTaskRootOverridden = true;
     mIsTaskRoot = isRoot;
   }
 
   @Implementation
   protected boolean isTaskRoot() {
+    if (!isTaskRootOverridden) {
+      ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+      if (supervisor != null) {
+        return supervisor.isTaskRoot(realActivity);
+      }
+    }
     return mIsTaskRoot;
   }
 
@@ -859,6 +899,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     ShadowActivityThread activityThread = Shadow.extract(RuntimeEnvironment.getActivityThread());
     IBinder token = reflector(ActivityReflector.class, realActivity).getToken();
     activityThread.removeActivity(token);
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null) {
+      supervisor.onActivityDestroyed(realActivity);
+    }
   }
 
   @Implementation
@@ -1004,6 +1048,15 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
 
   @Implementation
   protected boolean moveTaskToBack(boolean nonRoot) {
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      if (supervisor.moveTaskToBack(realActivity, nonRoot)) {
+        isTaskMovedToBack = true;
+        isInPictureInPictureMode = false;
+        return true;
+      }
+      return false;
+    }
     // If task has already moved to back, return true.
     if (isTaskMovedToBack) {
       return true;
