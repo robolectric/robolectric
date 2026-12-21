@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import android.graphics.Rect;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -7,10 +8,13 @@ import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 import org.robolectric.shadows.ActivityTaskSupervisor.Task;
+import org.robolectric.shadows.ActivityTaskSupervisor.WindowingMode;
 
 /**
  * AOSP S+ (API 31+) {@code RootWindowContainer} -&gt; {@code TaskDisplayArea} -&gt; root {@code
- * Task} -&gt; leaf {@code Task} container hierarchy.
+ * Task} -&gt; leaf {@code Task} container hierarchy. Split-screen tasks are child leaf tasks under
+ * a shared split-screen root {@code Task}, matching the removal of {@code ActivityStack} in Android
+ * 12.
  */
 final class TaskDisplayAreaContainer implements ActivityTaskContainer {
 
@@ -65,11 +69,64 @@ final class TaskDisplayAreaContainer implements ActivityTaskContainer {
   @Override
   public void addTask(Task task) {
     TaskDisplayArea tda = getOrCreateDisplayArea(task.displayId);
-    TaskNode root = new TaskNode();
+    TaskNode root = new TaskNode(task.windowingMode, /* isSplitRoot= */ false);
     root.childTasks.add(task);
     tda.rootTasks.add(root);
     rootNodeByTask.put(task, root);
     touchDisplay(task.displayId);
+  }
+
+  @Override
+  public void attachSplitScreenPair(
+      Task primaryTask, Task secondaryTask, int displayId, @Nullable Rect[] splitBounds) {
+    TaskDisplayArea tda = getOrCreateDisplayArea(displayId);
+    TaskNode primaryNode = rootNodeByTask.get(primaryTask);
+    TaskNode secondaryNode = rootNodeByTask.get(secondaryTask);
+    if (primaryNode == null || secondaryNode == null) {
+      return;
+    }
+    // If primary is already inside a split root, reparent secondary into the same split root.
+    TaskNode splitRoot;
+    if (primaryNode.isSplitRoot) {
+      splitRoot = primaryNode;
+      if (secondaryNode != splitRoot) {
+        secondaryNode.childTasks.remove(secondaryTask);
+        if (secondaryNode.childTasks.isEmpty()) {
+          tda.rootTasks.remove(secondaryNode);
+        }
+        splitRoot.childTasks.add(secondaryTask);
+        rootNodeByTask.put(secondaryTask, splitRoot);
+      }
+    } else {
+      splitRoot = new TaskNode(WindowingMode.MULTI_WINDOW, /* isSplitRoot= */ true);
+      int insertIndex = tda.rootTasks.indexOf(primaryNode);
+      primaryNode.childTasks.remove(primaryTask);
+      if (primaryNode.childTasks.isEmpty()) {
+        tda.rootTasks.remove(primaryNode);
+      }
+      secondaryNode.childTasks.remove(secondaryTask);
+      if (secondaryNode.childTasks.isEmpty()) {
+        tda.rootTasks.remove(secondaryNode);
+      }
+      splitRoot.childTasks.add(primaryTask);
+      splitRoot.childTasks.add(secondaryTask);
+      if (insertIndex >= 0 && insertIndex <= tda.rootTasks.size()) {
+        tda.rootTasks.add(insertIndex, splitRoot);
+      } else {
+        tda.rootTasks.add(splitRoot);
+      }
+      rootNodeByTask.put(primaryTask, splitRoot);
+      rootNodeByTask.put(secondaryTask, splitRoot);
+    }
+
+    if (primaryTask.windowingMode == WindowingMode.FULLSCREEN) {
+      primaryTask.windowingMode = WindowingMode.MULTI_WINDOW;
+      primaryTask.bounds = splitBounds != null ? splitBounds[0] : null;
+    }
+    if (secondaryTask.windowingMode == WindowingMode.MULTI_WINDOW && secondaryTask.bounds == null) {
+      secondaryTask.bounds = splitBounds != null ? splitBounds[1] : null;
+    }
+    touchDisplay(displayId);
   }
 
   @Override
@@ -79,6 +136,9 @@ final class TaskDisplayAreaContainer implements ActivityTaskContainer {
     TaskDisplayArea tda = displayAreas.get(task.displayId);
     if (root == null || tda == null) {
       return;
+    }
+    if (!root.isSplitRoot) {
+      root.windowingMode = task.windowingMode;
     }
     root.childTasks.remove(task);
     root.childTasks.add(task);
@@ -123,6 +183,9 @@ final class TaskDisplayAreaContainer implements ActivityTaskContainer {
       boolean occluded = false;
       for (int i = tda.rootTasks.size() - 1; i >= 0; i--) {
         TaskNode root = tda.rootTasks.get(i);
+        if (!root.isSplitRoot && !root.childTasks.isEmpty()) {
+          root.windowingMode = root.childTasks.get(root.childTasks.size() - 1).windowingMode;
+        }
         boolean allMovedToBack = true;
         for (Task child : root.childTasks) {
           if (!child.movedToBack) {
@@ -136,13 +199,58 @@ final class TaskDisplayAreaContainer implements ActivityTaskContainer {
           }
           continue;
         }
-        boolean rootVisible = !occluded;
-        occluded = true;
+        boolean rootVisible;
+        switch (root.windowingMode) {
+          case PINNED:
+            rootVisible = true;
+            break;
+          case FREEFORM:
+            rootVisible = !occluded;
+            break;
+          case MULTI_WINDOW:
+            rootVisible = !occluded;
+            if (root.isSplitRoot) {
+              occluded = true;
+            }
+            break;
+          case FULLSCREEN:
+          default:
+            rootVisible = !occluded;
+            occluded = true;
+            break;
+        }
+        // Under a split root Task, all child leaf Tasks are visible together.
         for (Task child : root.childTasks) {
           child.visible = rootVisible && !child.movedToBack;
         }
       }
     }
+  }
+
+  @Override
+  public List<Task> exitSplitScreenIfNeeded() {
+    List<Task> promotedTasks = new ArrayList<>();
+    for (TaskDisplayArea tda : displayAreas.values()) {
+      for (int i = 0; i < tda.rootTasks.size(); i++) {
+        TaskNode root = tda.rootTasks.get(i);
+        if (!root.isSplitRoot || root.childTasks.size() != 1) {
+          continue;
+        }
+        Task sole = root.childTasks.get(0);
+        if (sole.explicitMultiWindow) {
+          continue;
+        }
+        // Promote the sole surviving child leaf Task back to a FULLSCREEN root Task.
+        TaskNode promoted = new TaskNode(WindowingMode.FULLSCREEN, /* isSplitRoot= */ false);
+        promoted.childTasks.add(sole);
+        tda.rootTasks.set(i, promoted);
+        rootNodeByTask.put(sole, promoted);
+        sole.windowingMode = WindowingMode.FULLSCREEN;
+        sole.bounds = null;
+        promotedTasks.add(sole);
+      }
+    }
+    return promotedTasks;
   }
 
   private TaskDisplayArea getOrCreateDisplayArea(int displayId) {
@@ -165,6 +273,13 @@ final class TaskDisplayAreaContainer implements ActivityTaskContainer {
   }
 
   private static final class TaskNode {
+    WindowingMode windowingMode;
+    final boolean isSplitRoot;
     final List<Task> childTasks = new ArrayList<>();
+
+    TaskNode(WindowingMode windowingMode, boolean isSplitRoot) {
+      this.windowingMode = windowingMode;
+      this.isSplitRoot = isSplitRoot;
+    }
   }
 }

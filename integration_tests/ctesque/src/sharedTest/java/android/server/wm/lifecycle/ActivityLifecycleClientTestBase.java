@@ -19,6 +19,8 @@ import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.UiAutomation;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -124,6 +126,37 @@ public abstract class ActivityLifecycleClientTestBase extends MultiDisplayTestBa
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       waitForCallback(activityClass, ActivityCallback.ON_TOP_POSITION_GAINED);
     }
+    return getLatestActivity(activityClass);
+  }
+
+  protected <T extends CallbackTrackingActivity> T launchLifecycleActivityOnDisplay(
+      Class<T> activityClass, int displayId) {
+    final Intent intent = new Intent(mContext, activityClass).addFlags(FLAG_ACTIVITY_NEW_TASK);
+    final ActivityOptions launchOptions = ActivityOptions.makeBasic();
+    launchOptions.setLaunchDisplayId(displayId);
+    final Bundle bundle = launchOptions.toBundle();
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      mInstrumentation.runOnMainSync(() -> mContext.startActivity(intent, bundle));
+    } else {
+      final UiAutomation uiAutomation = mInstrumentation.getUiAutomation();
+      uiAutomation.adoptShellPermissionIdentity();
+      try {
+        mInstrumentation.runOnMainSync(() -> mContext.startActivity(intent, bundle));
+      } finally {
+        uiAutomation.dropShellPermissionIdentity();
+      }
+    }
+    waitForCallback(activityClass, ActivityCallback.ON_RESUME);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      waitForCallback(activityClass, ActivityCallback.ON_TOP_POSITION_GAINED);
+    }
+    waitForOrFail(
+        activityClass.getSimpleName() + " must be on display " + displayId,
+        () -> {
+          final T activity = getLatestActivity(activityClass);
+          return activity != null
+              && activity.getWindowManager().getDefaultDisplay().getDisplayId() == displayId;
+        });
     return getLatestActivity(activityClass);
   }
 

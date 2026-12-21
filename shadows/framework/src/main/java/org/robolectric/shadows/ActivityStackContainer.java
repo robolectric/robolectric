@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import android.graphics.Rect;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -7,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 import org.robolectric.shadows.ActivityTaskSupervisor.Task;
+import org.robolectric.shadows.ActivityTaskSupervisor.WindowingMode;
 
 /**
  * AOSP N–R (API 24–30) {@code ActivityDisplay} -&gt; {@code ActivityStack} -&gt; {@code Task}
@@ -71,11 +73,31 @@ final class ActivityStackContainer implements ActivityTaskContainer {
   @Override
   public void addTask(Task task) {
     ActivityDisplay display = getOrCreateDisplay(task.displayId);
-    ActivityStack stack = new ActivityStack();
+    ActivityStack stack = new ActivityStack(task.windowingMode);
     display.stacks.add(stack);
     touchDisplay(task.displayId);
     stack.tasks.add(task);
     stackByTask.put(task, stack);
+  }
+
+  @Override
+  public void attachSplitScreenPair(
+      Task primaryTask, Task secondaryTask, int displayId, @Nullable Rect[] splitBounds) {
+    ActivityStack primaryStack = stackByTask.get(primaryTask);
+    if (primaryTask.windowingMode == WindowingMode.FULLSCREEN) {
+      primaryTask.windowingMode = WindowingMode.MULTI_WINDOW;
+      primaryTask.bounds = splitBounds != null ? splitBounds[0] : null;
+      if (primaryStack != null) {
+        primaryStack.windowingMode = WindowingMode.MULTI_WINDOW;
+      }
+    }
+    ActivityStack secondaryStack = stackByTask.get(secondaryTask);
+    if (secondaryTask.windowingMode == WindowingMode.MULTI_WINDOW && secondaryTask.bounds == null) {
+      secondaryTask.bounds = splitBounds != null ? splitBounds[1] : null;
+      if (secondaryStack != null) {
+        secondaryStack.windowingMode = WindowingMode.MULTI_WINDOW;
+      }
+    }
   }
 
   @Override
@@ -86,6 +108,7 @@ final class ActivityStackContainer implements ActivityTaskContainer {
     if (stack == null || display == null) {
       return;
     }
+    stack.windowingMode = task.windowingMode;
     stack.tasks.remove(task);
     stack.tasks.add(task);
     display.stacks.remove(stack);
@@ -129,8 +152,13 @@ final class ActivityStackContainer implements ActivityTaskContainer {
   public void computeVisibility() {
     for (ActivityDisplay display : displays.values()) {
       boolean occluded = false;
+      int multiWindowCount = 0;
       for (int i = display.stacks.size() - 1; i >= 0; i--) {
         ActivityStack stack = display.stacks.get(i);
+        // Keep stack windowing mode aligned with its top task (e.g., PiP expansion).
+        if (!stack.tasks.isEmpty()) {
+          stack.windowingMode = stack.tasks.get(stack.tasks.size() - 1).windowingMode;
+        }
         boolean allMovedToBack = true;
         for (Task task : stack.tasks) {
           if (!task.movedToBack) {
@@ -144,13 +172,58 @@ final class ActivityStackContainer implements ActivityTaskContainer {
           }
           continue;
         }
-        boolean stackVisible = !occluded;
-        occluded = true;
+        boolean stackVisible;
+        switch (stack.windowingMode) {
+          case PINNED:
+            stackVisible = true;
+            break;
+          case FREEFORM:
+            stackVisible = !occluded;
+            break;
+          case MULTI_WINDOW:
+            stackVisible = !occluded && multiWindowCount < 2;
+            multiWindowCount++;
+            if (multiWindowCount >= 2) {
+              occluded = true;
+            }
+            break;
+          case FULLSCREEN:
+          default:
+            stackVisible = !occluded;
+            occluded = true;
+            break;
+        }
         for (Task task : stack.tasks) {
           task.visible = stackVisible && !task.movedToBack;
         }
       }
     }
+  }
+
+  @Override
+  public List<Task> exitSplitScreenIfNeeded() {
+    List<Task> promoted = new ArrayList<>();
+    for (ActivityDisplay display : displays.values()) {
+      List<ActivityStack> multiWindowStacks = new ArrayList<>();
+      for (ActivityStack stack : display.stacks) {
+        if (stack.windowingMode == WindowingMode.MULTI_WINDOW) {
+          multiWindowStacks.add(stack);
+        }
+      }
+      if (multiWindowStacks.size() == 1) {
+        ActivityStack soleStack = multiWindowStacks.get(0);
+        if (soleStack.tasks.size() == 1) {
+          Task soleTask = soleStack.tasks.get(0);
+          if (!soleTask.explicitMultiWindow) {
+            soleStack.windowingMode = WindowingMode.FULLSCREEN;
+            soleTask.windowingMode = WindowingMode.FULLSCREEN;
+            soleTask.bounds = null;
+            promoted.add(soleTask);
+          }
+        }
+      }
+    }
+    return promoted;
   }
 
   private ActivityDisplay getOrCreateDisplay(int displayId) {
@@ -173,6 +246,11 @@ final class ActivityStackContainer implements ActivityTaskContainer {
   }
 
   private static final class ActivityStack {
+    WindowingMode windowingMode;
     final List<Task> tasks = new ArrayList<>();
+
+    ActivityStack(WindowingMode windowingMode) {
+      this.windowingMode = windowingMode;
+    }
   }
 }

@@ -47,6 +47,35 @@ public final class WindowConfigurations {
     return configuration;
   }
 
+  /**
+   * Returns what the configuration of a window with {@code bounds} on {@code displayId} overrides
+   * in the global configuration, to apply with {@link Configuration#updateFrom}.
+   *
+   * <p>When {@code bounds} is null or empty, delegates to {@link
+   * #getDisplayOverrideConfiguration(int)}. Returns null before O or if the display does not exist.
+   */
+  @Nullable
+  public static Configuration getWindowOverrideConfiguration(int displayId, @Nullable Rect bounds) {
+    if (RuntimeEnvironment.getApiLevel() < VERSION_CODES.O
+        || displayId == Display.INVALID_DISPLAY) {
+      return null;
+    }
+    if (bounds == null || bounds.isEmpty()) {
+      return getDisplayOverrideConfiguration(displayId);
+    }
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null) {
+      return null;
+    }
+    Configuration configuration =
+        createOverrideConfiguration(displayId, displayInfo, bounds.width(), bounds.height());
+    if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.P) {
+      Rect displayBounds = new Rect(0, 0, displayInfo.logicalWidth, displayInfo.logicalHeight);
+      setBounds(configuration.windowConfiguration, new Rect(bounds), displayBounds);
+    }
+    return configuration;
+  }
+
   /** Returns the configuration of a window filling the display, given the global configuration. */
   public static Configuration getDisplayConfiguration(
       int displayId, Configuration globalConfiguration) {

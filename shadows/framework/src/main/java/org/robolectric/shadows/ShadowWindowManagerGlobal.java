@@ -61,8 +61,10 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -129,6 +131,11 @@ public class ShadowWindowManagerGlobal {
         windowInfo.displayId = displayId;
       }
     }
+  }
+
+  /** Sets or clears explicit window bounds for the activity with the given token. */
+  static void setActivityBounds(IBinder activityToken, @Nullable Rect bounds) {
+    getWindowSessionDelegate().setActivityBounds(activityToken, bounds);
   }
 
   /**
@@ -274,6 +281,20 @@ public class ShadowWindowManagerGlobal {
    */
   protected static class WindowSessionDelegate {
     private final LinkedHashMap<IWindow, WindowInfo> windows = new LinkedHashMap<>();
+    private final Map<IBinder, Rect> activityBounds = new HashMap<>();
+
+    void setActivityBounds(IBinder activityToken, @Nullable Rect bounds) {
+      if (bounds == null || bounds.isEmpty()) {
+        activityBounds.remove(activityToken);
+      } else {
+        activityBounds.put(activityToken, new Rect(bounds));
+      }
+      for (Entry<IWindow, WindowInfo> entry : new ArrayList<>(windows.entrySet())) {
+        if (entry.getValue().attrs.token == activityToken) {
+          sendResize(entry.getKey());
+        }
+      }
+    }
 
     // From WindowManagerGlobal (was WindowManagerImpl in JB).
     static final int ADD_FLAG_IN_TOUCH_MODE = 0x1;
@@ -492,7 +513,12 @@ public class ShadowWindowManagerGlobal {
       if (inAttrs != null) {
         attrs.copyFrom(inAttrs);
       }
-      windowInfo.displayFrame.set(0, 0, displayInfo.logicalWidth, displayInfo.logicalHeight);
+      Rect bounds = attrs.token != null ? activityBounds.get(attrs.token) : null;
+      if (bounds != null && !bounds.isEmpty()) {
+        windowInfo.displayFrame.set(bounds);
+      } else {
+        windowInfo.displayFrame.set(0, 0, displayInfo.logicalWidth, displayInfo.logicalHeight);
+      }
       Rect contentFrame = new Rect(windowInfo.displayFrame);
       systemUi.adjustFrameForInsets(attrs, contentFrame);
       // TODO: Remove this and respect the requested size as real Android does. For back compat

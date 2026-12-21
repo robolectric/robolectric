@@ -34,6 +34,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Rect;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Build.VERSION;
@@ -181,10 +182,17 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     }
 
     Context activityContext;
+    ActivityOptions options =
+        activityOptions != null ? ActivityOptions.fromBundle(activityOptions) : null;
     int displayId =
-        activityOptions != null
-            ? ActivityOptions.fromBundle(activityOptions).getLaunchDisplayId()
+        options != null && RuntimeEnvironment.getApiLevel() >= O
+            ? options.getLaunchDisplayId()
             : Display.DEFAULT_DISPLAY;
+    if (displayId == Display.INVALID_DISPLAY) {
+      displayId = Display.DEFAULT_DISPLAY;
+    }
+    Rect launchBounds = options != null ? options.getLaunchBounds() : null;
+    boolean hasLaunchBounds = launchBounds != null && !launchBounds.isEmpty();
     // There's no particular reason to only do this above O, however the createActivityContext
     // method signature changed between versions so just for convenience only the latest version is
     // plumbed through, older versions will use the previous robolectric behavior of sharing
@@ -195,7 +203,8 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     //  is requested to a non-default display which requires a separate context to function
     //  properly.
     if ((Boolean.getBoolean("robolectric.createActivityContexts")
-            || (displayId != Display.DEFAULT_DISPLAY && displayId != Display.INVALID_DISPLAY))
+            || (displayId != Display.DEFAULT_DISPLAY && displayId != Display.INVALID_DISPLAY)
+            || hasLaunchBounds)
         && RuntimeEnvironment.getApiLevel() >= O) {
       LoadedApk loadedApk =
           activityThread.getPackageInfo(
@@ -203,10 +212,10 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
       LoadedApkReflector loadedApkReflector = reflector(LoadedApkReflector.class, loadedApk);
       loadedApkReflector.setResources(application.getResources());
       loadedApkReflector.setApplication(application);
-      // An activity on another display uses that display's configuration.
-      Configuration activityOverrideConfig =
-          overrideConfig != null
-              ? overrideConfig
+      // An activity on another display or with launch bounds uses its window configuration.
+      Configuration windowOverrideConfig =
+          hasLaunchBounds
+              ? WindowConfigurations.getWindowOverrideConfiguration(displayId, launchBounds)
               : WindowConfigurations.getDisplayOverrideConfiguration(displayId);
       activityContext =
           reflector(ContextImplReflector.class)
@@ -216,7 +225,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
                   activityInfo,
                   token,
                   displayId,
-                  activityOverrideConfig);
+                  overrideConfig != null ? overrideConfig : windowOverrideConfig);
       reflector(ContextImplReflector.class, activityContext).setOuterContext(realActivity);
       // This is not what the SDK does but for backwards compatibility with previous versions of
       // robolectric, which did not use a separate activity context, move the theme from the
@@ -241,15 +250,17 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
             token,
             activityTitle,
             lastNonConfigurationInstances);
-    // Activity#attach records the global configuration, but an activity on another display has
-    // that display's configuration. Configuration the app applies to itself, such as AppCompat's
-    // local night mode, is not part of it.
-    Configuration displayOverrideConfig =
-        WindowConfigurations.getDisplayOverrideConfiguration(displayId);
-    if (activityContext != baseContext && displayOverrideConfig != null) {
+    // Activity#attach records the global configuration, but an activity on another display or with
+    // launch bounds has that window's configuration. Configuration the app applies to itself, such
+    // as AppCompat's local night mode, is not part of it.
+    Configuration windowOverrideConfig =
+        hasLaunchBounds
+            ? WindowConfigurations.getWindowOverrideConfiguration(displayId, launchBounds)
+            : WindowConfigurations.getDisplayOverrideConfiguration(displayId);
+    if (activityContext != baseContext && windowOverrideConfig != null) {
       reflector(ActivityReflector.class, realActivity)
           .getCurrentConfig()
-          .updateFrom(displayOverrideConfig);
+          .updateFrom(windowOverrideConfig);
     }
 
     int theme = activityInfo.getThemeResource();
@@ -992,30 +1003,55 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
     return (ActivityManager) realActivity.getSystemService(Context.ACTIVITY_SERVICE);
   }
 
+  void updateMultiWindowState(boolean multiWindow, boolean pip) {
+    this.inMultiWindowMode = multiWindow;
+    this.isInPictureInPictureMode = pip;
+  }
+
   /** Changes state of {@link #isInMultiWindowMode} method. */
   public void setInMultiWindowMode(boolean value) {
     inMultiWindowMode = value;
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      supervisor.setTaskMultiWindowMode(realActivity, value);
+    }
   }
 
   @Implementation
   protected boolean isInMultiWindowMode() {
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      return supervisor.isInMultiWindowMode(realActivity);
+    }
     return inMultiWindowMode;
   }
 
   @Implementation
   protected boolean isInPictureInPictureMode() {
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      return supervisor.isInPictureInPictureMode(realActivity);
+    }
     return isInPictureInPictureMode;
   }
 
   @Implementation
   protected void enterPictureInPictureMode() {
     isInPictureInPictureMode = true;
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      supervisor.enterPictureInPictureMode(realActivity);
+    }
   }
 
   @Implementation(minSdk = O)
   protected boolean enterPictureInPictureMode(PictureInPictureParams params) {
     recordPictureInPictureParams(params);
     isInPictureInPictureMode = true;
+    ActivityTaskSupervisor supervisor = getActivityTaskSupervisor();
+    if (supervisor != null && supervisor.isTracked(realActivity)) {
+      supervisor.enterPictureInPictureMode(realActivity);
+    }
     return true;
   }
 

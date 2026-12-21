@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import android.graphics.Rect;
 import android.os.Build.VERSION_CODES;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -38,6 +39,12 @@ interface ActivityTaskContainer {
 
   void addTask(ActivityTaskSupervisor.Task task);
 
+  void attachSplitScreenPair(
+      ActivityTaskSupervisor.Task primaryTask,
+      ActivityTaskSupervisor.Task secondaryTask,
+      int displayId,
+      @Nullable Rect[] splitBounds);
+
   void moveTaskToFront(ActivityTaskSupervisor.Task task);
 
   void sendTaskToBack(ActivityTaskSupervisor.Task task);
@@ -45,4 +52,10 @@ interface ActivityTaskContainer {
   void removeEmptyTask(ActivityTaskSupervisor.Task task);
 
   void computeVisibility();
+
+  /**
+   * Exits split-screen where only a single non-explicit multi-window task remains, returning the
+   * tasks promoted back to {@link ActivityTaskSupervisor.WindowingMode#FULLSCREEN}.
+   */
+  List<ActivityTaskSupervisor.Task> exitSplitScreenIfNeeded();
 }

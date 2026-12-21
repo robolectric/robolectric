@@ -3,6 +3,7 @@ package org.robolectric.shadows;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
 import static android.content.Intent.FLAG_ACTIVITY_FORWARD_RESULT;
+import static android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT;
 import static android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_NO_HISTORY;
@@ -15,6 +16,7 @@ import static android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
@@ -22,12 +24,19 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManagerGlobal;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.util.AndroidRuntimeException;
+import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.view.Display;
+import android.view.DisplayInfo;
 import android.view.View;
 import android.view.ViewRootImpl;
 import android.view.WindowManager;
@@ -42,14 +51,17 @@ import java.util.Map;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.internal.WindowConfigurations;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.ForType;
 
 /**
- * Manages tasks, launch modes, intent flags, and activity results for the app's own activities when
- * {@code robolectric.startRealActivities} is true.
+ * Manages tasks, launch modes, intent flags, multi-window/multi-display state, PiP, and activity
+ * results for the app's own activities when {@code robolectric.startRealActivities} is true.
  *
- * <p>Delegates task hierarchy storage, ordering, and visibility to {@link ActivityTaskContainer},
- * which matches the AOSP container model for the current API level.
+ * <p>Delegates task hierarchy storage, ordering, visibility, and split-screen grouping to {@link
+ * ActivityTaskContainer}, which matches the AOSP container model for the current API level.
  *
  * <p>Lifecycle transitions are posted to the main looper so {@code startActivity} and {@code
  * finish} do not re-enter the caller's lifecycle callback.
@@ -57,6 +69,20 @@ import org.robolectric.shadow.api.Shadow;
 final class ActivityTaskSupervisor {
   // ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK was added in API 31.
   private static final int LAUNCH_SINGLE_INSTANCE_PER_TASK = 4;
+
+  // WindowConfiguration.WINDOWING_MODE_* constants (hidden APIs).
+  private static final int WINDOWING_MODE_PINNED = 2;
+  private static final int WINDOWING_MODE_FREEFORM = 5;
+  private static final int WINDOWING_MODE_MULTI_WINDOW = 6;
+
+  private static final int PIP_MARGIN_PX = 16;
+
+  enum WindowingMode {
+    FULLSCREEN,
+    MULTI_WINDOW,
+    FREEFORM,
+    PINNED
+  }
 
   static boolean isEnabled() {
     return Boolean.getBoolean("robolectric.startRealActivities");
@@ -164,6 +190,9 @@ final class ActivityTaskSupervisor {
         }
       }
       recordsByActivity.put(activity, existing);
+      if (existing.task.bounds != null && !existing.task.bounds.isEmpty()) {
+        applyActivityBounds(activity, existing.task.bounds);
+      }
       return;
     }
 
@@ -177,12 +206,21 @@ final class ActivityTaskSupervisor {
     if (topOnDisplay == null
         || activityInfo.launchMode == LAUNCH_SINGLE_INSTANCE
         || topOnDisplay.singleInstance) {
+      WindowingMode mode =
+          activity.isInPictureInPictureMode()
+              ? WindowingMode.PINNED
+              : (activity.isInMultiWindowMode()
+                  ? WindowingMode.MULTI_WINDOW
+                  : WindowingMode.FULLSCREEN);
       task =
           createTask(
               effectiveAffinity(activityInfo),
               component,
               activityInfo.launchMode == LAUNCH_SINGLE_INSTANCE,
-              displayId);
+              displayId,
+              mode,
+              /* bounds= */ null);
+      task.explicitMultiWindow = mode == WindowingMode.MULTI_WINDOW;
     } else {
       task = topOnDisplay;
     }
@@ -193,6 +231,9 @@ final class ActivityTaskSupervisor {
     recordsByActivity.put(activity, record);
     recordsByController.put(controller, record);
     topResumedRecord = record;
+    if (task.bounds != null && !task.bounds.isEmpty()) {
+      applyActivityBounds(activity, task.bounds);
+    }
   }
 
   void onActivityDestroyed(Activity activity) {
@@ -272,6 +313,90 @@ final class ActivityTaskSupervisor {
     return recordsByActivity.containsKey(activity);
   }
 
+  boolean isInMultiWindowMode(Activity activity) {
+    ActivityRecord record = recordsByActivity.get(activity);
+    return record != null && record.task.isInMultiWindowMode();
+  }
+
+  boolean isInPictureInPictureMode(Activity activity) {
+    ActivityRecord record = recordsByActivity.get(activity);
+    return record != null && record.task.isInPictureInPictureMode();
+  }
+
+  void setTaskMultiWindowMode(Activity activity, boolean inMultiWindow) {
+    ActivityRecord record = recordsByActivity.get(activity);
+    if (record == null) {
+      return;
+    }
+    record.task.windowingMode =
+        inMultiWindow ? WindowingMode.MULTI_WINDOW : WindowingMode.FULLSCREEN;
+    record.task.explicitMultiWindow = inMultiWindow;
+    if (!inMultiWindow) {
+      record.task.bounds = null;
+      applyTaskBounds(record.task, null);
+    }
+    for (ActivityRecord r : record.task.activities) {
+      Shadow.<ShadowActivity>extract(r.activity()).updateMultiWindowState(inMultiWindow, false);
+    }
+  }
+
+  void enterPictureInPictureMode(Activity activity) {
+    ActivityRecord record = recordsByActivity.get(activity);
+    if (record == null || record.destroyed || record.task.windowingMode == WindowingMode.PINNED) {
+      return;
+    }
+    Task sourceTask = record.task;
+    Object pipParams =
+        RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O
+            ? Shadow.<ShadowActivity>extract(activity).getPictureInPictureParams()
+            : null;
+    Rect pipBounds = computePipBounds(sourceTask.displayId, pipParams);
+    Task pipTask;
+    if (sourceTask.activities.size() > 1) {
+      sourceTask.activities.remove(record);
+      pipTask =
+          createTask(
+              effectiveAffinity(record.activityInfo),
+              record.component,
+              /* singleInstance= */ false,
+              sourceTask.displayId,
+              WindowingMode.PINNED,
+              pipBounds);
+      record.task = pipTask;
+      pipTask.activities.add(record);
+    } else {
+      sourceTask.windowingMode = WindowingMode.PINNED;
+      sourceTask.bounds = pipBounds;
+      pipTask = sourceTask;
+    }
+    Shadow.<ShadowActivity>extract(record.activity()).updateMultiWindowState(true, true);
+    applyTaskBounds(pipTask, pipBounds);
+    mainHandler()
+        .post(() -> {
+          if (record.destroyed) {
+            return;
+          }
+          deactivateFocus(record);
+          if (!container.isMultiResumeEnabled()) {
+            pauseRecord(record, /* userLeaving= */ false, /* deactivateFocus= */ false);
+          }
+          Configuration pipConfig =
+              computeConfigurationForBounds(record.activity(), pipTask.displayId, pipTask.bounds);
+          dispatchMultiWindowModeChanged(record, true, pipConfig);
+          dispatchPictureInPictureModeChanged(record, true, pipConfig);
+          container.computeVisibility();
+          ActivityRecord nextTop = topNonPinnedRecordOnDisplay(pipTask.displayId);
+          if (nextTop != null && !nextTop.destroyed) {
+            container.moveTaskToFront(nextTop.task);
+            // Keep the PiP task visually above fullscreen tasks in list order.
+            container.moveTaskToFront(pipTask);
+            focusOrResumeRecord(nextTop, /* newIntent= */ null);
+            topResumedRecord = nextTop;
+          }
+          reconcileVisibility(topResumedRecord, Collections.emptyList());
+        });
+  }
+
   boolean moveTaskToBack(Activity activity, boolean nonRoot) {
     ActivityRecord record = recordsByActivity.get(activity);
     if (record == null) {
@@ -291,7 +416,7 @@ final class ActivityTaskSupervisor {
             deactivateFocus(toHide);
             pauseRecord(toHide, /* userLeaving= */ false, /* deactivateFocus= */ false);
           }
-          ActivityRecord toShow = topVisibleRecord();
+          ActivityRecord toShow = topNonPinnedRecord();
           if (toShow != null
               && !toShow.destroyed
               && toShow != toHide
@@ -309,10 +434,34 @@ final class ActivityTaskSupervisor {
   }
 
   private Task createTask(
-      String affinity, ComponentName rootComponent, boolean singleInstance, int displayId) {
-    Task task = new Task(nextTaskId++, affinity, rootComponent, singleInstance, displayId);
+      String affinity,
+      ComponentName rootComponent,
+      boolean singleInstance,
+      int displayId,
+      WindowingMode windowingMode,
+      @Nullable Rect bounds) {
+    Task task =
+        new Task(nextTaskId++, affinity, rootComponent, singleInstance, displayId, windowingMode);
+    if (bounds != null && !bounds.isEmpty()) {
+      task.bounds = new Rect(bounds);
+    }
     container.addTask(task);
     return task;
+  }
+
+  private void exitSplitScreenIfNeeded() {
+    for (Task soleTask : container.exitSplitScreenIfNeeded()) {
+      applyTaskBounds(soleTask, null);
+      for (ActivityRecord r : soleTask.activities) {
+        Shadow.<ShadowActivity>extract(r.activity()).updateMultiWindowState(false, false);
+      }
+      ActivityRecord top = soleTask.top();
+      if (top != null && !top.destroyed) {
+        Configuration newConfig =
+            computeConfigurationForBounds(top.activity(), soleTask.displayId, /* bounds= */ null);
+        dispatchMultiWindowModeChanged(top, false, newConfig);
+      }
+    }
   }
 
   private void performStartActivity(
@@ -328,8 +477,34 @@ final class ActivityTaskSupervisor {
     int originalFlags = intent.getFlags();
     int flags = originalFlags;
     int launchMode = activityInfo.launchMode;
+
+    int requestedDisplayId = Display.INVALID_DISPLAY;
+    Rect launchBounds = null;
+    int requestedWindowingMode = 0;
+    if (options != null) {
+      ActivityOptions activityOptions = ActivityOptions.fromBundle(options);
+      if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O) {
+        int displayId = activityOptions.getLaunchDisplayId();
+        if (displayId != Display.INVALID_DISPLAY && isDisplayPresent(displayId)) {
+          requestedDisplayId = displayId;
+        }
+      }
+      Rect rawBounds = activityOptions.getLaunchBounds();
+      if (rawBounds != null && !rawBounds.isEmpty()) {
+        launchBounds = new Rect(rawBounds);
+      }
+      if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.P) {
+        requestedWindowingMode =
+            reflector(ActivityOptionsReflector.class, activityOptions).getLaunchWindowingMode();
+      }
+    }
+
     int targetDisplayId =
-        sourceRecord != null ? sourceRecord.task.displayId : Display.DEFAULT_DISPLAY;
+        requestedDisplayId != Display.INVALID_DISPLAY
+            ? requestedDisplayId
+            : (sourceRecord != null ? sourceRecord.task.displayId : Display.DEFAULT_DISPLAY);
+    boolean crossDisplay = sourceRecord != null && sourceRecord.task.displayId != targetDisplayId;
+    boolean launchAdjacent = (flags & FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0;
 
     boolean isSingleTop =
         launchMode == LAUNCH_SINGLE_TOP || (flags & FLAG_ACTIVITY_SINGLE_TOP) != 0;
@@ -350,7 +525,9 @@ final class ActivityTaskSupervisor {
         || isSingleInstance
         || isSingleInstancePerTask
         || sourceRecord == null
-        || sourceRecord.activityInfo.launchMode == LAUNCH_SINGLE_INSTANCE) {
+        || sourceRecord.activityInfo.launchMode == LAUNCH_SINGLE_INSTANCE
+        || crossDisplay
+        || launchBounds != null) {
       flags |= FLAG_ACTIVITY_NEW_TASK;
     }
 
@@ -363,6 +540,18 @@ final class ActivityTaskSupervisor {
     boolean noHistory =
         (flags & FLAG_ACTIVITY_NO_HISTORY) != 0
             || (activityInfo.flags & ActivityInfo.FLAG_NO_HISTORY) != 0;
+
+    WindowingMode targetWindowingMode;
+    if (launchBounds != null || requestedWindowingMode == WINDOWING_MODE_FREEFORM) {
+      targetWindowingMode = WindowingMode.FREEFORM;
+    } else if ((launchAdjacent && newTask)
+        || requestedWindowingMode == WINDOWING_MODE_MULTI_WINDOW) {
+      targetWindowingMode = WindowingMode.MULTI_WINDOW;
+    } else if (requestedWindowingMode == WINDOWING_MODE_PINNED) {
+      targetWindowingMode = WindowingMode.PINNED;
+    } else {
+      targetWindowingMode = WindowingMode.FULLSCREEN;
+    }
 
     if (resultTo != null && cancelsResult) {
       PendingResult canceled =
@@ -386,6 +575,8 @@ final class ActivityTaskSupervisor {
     ActivityRecord reuseRecord = null;
     boolean deliverNewIntent = true;
     List<ActivityRecord> toDestroy = new ArrayList<>();
+    Task excludeTask =
+        (launchAdjacent && newTask && sourceRecord != null) ? sourceRecord.task : null;
 
     if (isSingleInstance) {
       ActivityRecord existing = findActivityAcrossTasks(component);
@@ -393,7 +584,14 @@ final class ActivityTaskSupervisor {
         targetTask = existing.task;
         reuseRecord = existing;
       } else {
-        targetTask = createTask(affinity, component, /* singleInstance= */ true, targetDisplayId);
+        targetTask =
+            createTask(
+                affinity,
+                component,
+                /* singleInstance= */ true,
+                targetDisplayId,
+                targetWindowingMode,
+                launchBounds);
       }
     } else if (isSingleTask) {
       ActivityRecord existing = findActivityAcrossTasks(component);
@@ -407,50 +605,92 @@ final class ActivityTaskSupervisor {
         }
       } else {
         targetTask =
-            multipleTask ? null : findTaskByAffinity(affinity, sourceRecord, targetDisplayId);
+            multipleTask
+                ? null
+                : findTaskByAffinity(
+                    affinity,
+                    sourceRecord,
+                    targetDisplayId,
+                    excludeTask,
+                    targetWindowingMode,
+                    launchBounds);
         if (targetTask != null) {
           if (clearTask) {
             addTaskActivitiesTopDown(targetTask, toDestroy);
           }
         } else {
           targetTask =
-              createTask(affinity, component, /* singleInstance= */ false, targetDisplayId);
+              createTask(
+                  affinity,
+                  component,
+                  /* singleInstance= */ false,
+                  targetDisplayId,
+                  targetWindowingMode,
+                  launchBounds);
         }
       }
     } else if (isSingleInstancePerTask) {
       targetTask = multipleTask ? null : findTaskByRoot(component);
       if (targetTask == null) {
-        targetTask = createTask(affinity, component, /* singleInstance= */ false, targetDisplayId);
+        targetTask =
+            createTask(
+                affinity,
+                component,
+                /* singleInstance= */ false,
+                targetDisplayId,
+                targetWindowingMode,
+                launchBounds);
       } else {
         reuseRecord =
             applyTaskInternalFlags(
                 targetTask, component, clearTask, clearTop, isSingleTop, reorderToFront, toDestroy);
       }
     } else if (newTask) {
-      targetTask =
-          multipleTask ? null : findTaskByAffinity(affinity, sourceRecord, targetDisplayId);
-      if (targetTask == null) {
-        targetTask = createTask(affinity, component, /* singleInstance= */ false, targetDisplayId);
+      ActivityRecord pinned = multipleTask ? null : findPinnedActivity(component);
+      if (pinned != null) {
+        targetTask = pinned.task;
+        reuseRecord = pinned;
       } else {
-        Task topOnTargetDisplay = container.topTaskOnDisplay(targetDisplayId);
-        boolean isBackgroundTask =
-            (sourceRecord == null || targetTask != sourceRecord.task)
-                && targetTask != topOnTargetDisplay
-                && targetTask.rootComponent.equals(component);
-        if (isBackgroundTask && !clearTask && !clearTop && !reorderToFront) {
-          reuseRecord = targetTask.top();
-          deliverNewIntent =
-              isSingleTop && reuseRecord != null && reuseRecord.component.equals(component);
-        } else {
-          reuseRecord =
-              applyTaskInternalFlags(
-                  targetTask,
+        targetTask =
+            multipleTask
+                ? null
+                : findTaskByAffinity(
+                    affinity,
+                    sourceRecord,
+                    targetDisplayId,
+                    excludeTask,
+                    targetWindowingMode,
+                    launchBounds);
+        if (targetTask == null) {
+          targetTask =
+              createTask(
+                  affinity,
                   component,
-                  clearTask,
-                  clearTop,
-                  isSingleTop,
-                  reorderToFront,
-                  toDestroy);
+                  /* singleInstance= */ false,
+                  targetDisplayId,
+                  targetWindowingMode,
+                  launchBounds);
+        } else {
+          Task topOnTargetDisplay = container.topTaskOnDisplay(targetDisplayId);
+          boolean isBackgroundTask =
+              (sourceRecord == null || targetTask != sourceRecord.task)
+                  && targetTask != topOnTargetDisplay
+                  && targetTask.rootComponent.equals(component);
+          if (isBackgroundTask && !clearTask && !clearTop && !reorderToFront) {
+            reuseRecord = targetTask.top();
+            deliverNewIntent =
+                isSingleTop && reuseRecord != null && reuseRecord.component.equals(component);
+          } else {
+            reuseRecord =
+                applyTaskInternalFlags(
+                    targetTask,
+                    component,
+                    clearTask,
+                    clearTop,
+                    isSingleTop,
+                    reorderToFront,
+                    toDestroy);
+          }
         }
       }
     } else {
@@ -458,6 +698,48 @@ final class ActivityTaskSupervisor {
       reuseRecord =
           applyTaskInternalFlags(
               targetTask, component, clearTask, clearTop, isSingleTop, reorderToFront, toDestroy);
+    }
+
+    // Handle split-screen transition when launching adjacent from a task on the same display.
+    if (launchAdjacent
+        && newTask
+        && sourceRecord != null
+        && sourceRecord.task.displayId == targetDisplayId
+        && targetTask != sourceRecord.task) {
+      Rect[] splitBounds = computeSplitBounds(targetDisplayId);
+      boolean sourceWasFullscreen = sourceRecord.task.windowingMode == WindowingMode.FULLSCREEN;
+      boolean targetHadNoBounds =
+          targetTask.windowingMode == WindowingMode.MULTI_WINDOW && targetTask.bounds == null;
+      container.attachSplitScreenPair(sourceRecord.task, targetTask, targetDisplayId, splitBounds);
+      if (sourceWasFullscreen) {
+        applyTaskBounds(sourceRecord.task, sourceRecord.task.bounds);
+        for (ActivityRecord r : sourceRecord.task.activities) {
+          Shadow.<ShadowActivity>extract(r.activity()).updateMultiWindowState(true, false);
+        }
+        Configuration sourceConfig =
+            computeConfigurationForBounds(
+                sourceRecord.activity(), targetDisplayId, sourceRecord.task.bounds);
+        dispatchMultiWindowModeChanged(sourceRecord, true, sourceConfig);
+      }
+      if (targetHadNoBounds) {
+        applyTaskBounds(targetTask, targetTask.bounds);
+      }
+    }
+
+    // Expanding a PiP activity restores its task to fullscreen.
+    if (reuseRecord != null && reuseRecord.task.windowingMode == WindowingMode.PINNED) {
+      Task expandingTask = reuseRecord.task;
+      expandingTask.windowingMode = WindowingMode.FULLSCREEN;
+      expandingTask.bounds = null;
+      applyTaskBounds(expandingTask, null);
+      for (ActivityRecord r : expandingTask.activities) {
+        Shadow.<ShadowActivity>extract(r.activity()).updateMultiWindowState(false, false);
+      }
+      Configuration expandedConfig =
+          computeConfigurationForBounds(
+              reuseRecord.activity(), expandingTask.displayId, /* bounds= */ null);
+      dispatchPictureInPictureModeChanged(reuseRecord, false, expandedConfig);
+      dispatchMultiWindowModeChanged(reuseRecord, false, expandedConfig);
     }
 
     if (reuseRecord != null && reuseRecord == previousTopResumed) {
@@ -491,10 +773,18 @@ final class ActivityTaskSupervisor {
     ActivityRecord previousTargetTaskTop = targetTask.top();
     container.moveTaskToFront(targetTask);
     container.computeVisibility();
+    boolean previousRemainsVisible =
+        previousTopResumed != null
+            && !previousTopResumed.destroyed
+            && !toDestroy.contains(previousTopResumed)
+            && previousTopResumed.task != targetTask
+            && previousTopResumed.task.visible;
 
     if (previousTopResumed != null && !previousTopResumed.destroyed) {
       deactivateFocus(previousTopResumed);
-      pauseRecord(previousTopResumed, userLeaving, /* deactivateFocus= */ false);
+      if (!previousRemainsVisible || !container.isMultiResumeEnabled()) {
+        pauseRecord(previousTopResumed, userLeaving, /* deactivateFocus= */ false);
+      }
     }
     if (previousTargetTaskTop != null
         && previousTargetTaskTop != previousTopResumed
@@ -511,8 +801,8 @@ final class ActivityTaskSupervisor {
       pausedPreviousForeground = null;
       resumeRecord(reuseRecord, deliverNewIntent ? intent : null);
       topResumedRecord = reuseRecord;
-      finalizeCoveredRecord(previousTopResumed, reuseRecord, toDestroy);
-      finalizeCoveredRecord(previousTargetTaskTop, reuseRecord, toDestroy);
+      finalizeCoveredRecord(previousTopResumed, reuseRecord, previousRemainsVisible, toDestroy);
+      finalizeCoveredRecord(previousTargetTaskTop, reuseRecord, false, toDestroy);
       container.computeVisibility();
       reconcileVisibility(reuseRecord, toDestroy);
       destroyAll(toDestroy);
@@ -522,12 +812,19 @@ final class ActivityTaskSupervisor {
     String className =
         activityInfo.targetActivity != null ? activityInfo.targetActivity : activityInfo.name;
     Activity activity = (Activity) Shadow.newInstanceOf(className);
+    Bundle effectiveOptions = buildLaunchOptions(targetTask, options);
     ActivityController<? extends Activity> controller;
     creatingInternally = true;
     try {
-      controller = ActivityController.of(activity, intent, options);
+      controller = ActivityController.of(activity, intent, effectiveOptions);
     } finally {
       creatingInternally = false;
+    }
+    Shadow.<ShadowActivity>extract(activity)
+        .updateMultiWindowState(
+            targetTask.isInMultiWindowMode(), targetTask.isInPictureInPictureMode());
+    if (targetTask.bounds != null && !targetTask.bounds.isEmpty()) {
+      applyActivityBounds(activity, targetTask.bounds);
     }
     ActivityRecord newRecord =
         new ActivityRecord(controller, component, activityInfo, intent, targetTask);
@@ -551,8 +848,9 @@ final class ActivityTaskSupervisor {
       destroyAll(toDestroy);
       if (pendingLaunches == 0) {
         pausedPreviousForeground = null;
+        exitSplitScreenIfNeeded();
         container.computeVisibility();
-        ActivityRecord nextTop = topVisibleRecord();
+        ActivityRecord nextTop = topNonPinnedRecord();
         if (nextTop != null && !nextTop.destroyed) {
           focusOrResumeRecord(nextTop, /* newIntent= */ null);
           topResumedRecord = nextTop;
@@ -579,8 +877,8 @@ final class ActivityTaskSupervisor {
     controller.topActivityResumed(true);
     topResumedRecord = newRecord;
 
-    finalizeCoveredRecord(previousTopResumed, newRecord, toDestroy);
-    finalizeCoveredRecord(previousTargetTaskTop, newRecord, toDestroy);
+    finalizeCoveredRecord(previousTopResumed, newRecord, previousRemainsVisible, toDestroy);
+    finalizeCoveredRecord(previousTargetTaskTop, newRecord, false, toDestroy);
     container.computeVisibility();
     reconcileVisibility(newRecord, toDestroy);
     destroyAll(toDestroy);
@@ -654,8 +952,9 @@ final class ActivityTaskSupervisor {
     }
 
     if (pendingLaunches == 0) {
+      exitSplitScreenIfNeeded();
       container.computeVisibility();
-      ActivityRecord newTop = topVisibleRecord();
+      ActivityRecord newTop = topNonPinnedRecord();
       if (newTop != null && !newTop.destroyed) {
         focusOrResumeRecord(newTop, /* newIntent= */ null);
         topResumedRecord = newTop;
@@ -678,6 +977,36 @@ final class ActivityTaskSupervisor {
         if (stage == Stage.RESUMED || stage == Stage.PAUSED || stage == Stage.STARTED) {
           stopRecord(top);
         }
+      } else if (container.isMultiResumeEnabled()) {
+        if (stage == Stage.STOPPED) {
+          top.controller.restart();
+          top.controller.resume();
+          top.controller.postResume();
+          attachWindowIfNeeded(top.activity());
+        } else if (stage == Stage.PAUSED) {
+          top.controller.resume();
+          top.controller.postResume();
+          attachWindowIfNeeded(top.activity());
+        } else if (stage == Stage.CREATED || stage == Stage.RESTARTED) {
+          top.controller.start();
+          top.controller.resume();
+          top.controller.postResume();
+          attachWindowIfNeeded(top.activity());
+        }
+      } else {
+        if (stage == Stage.RESUMED) {
+          pauseRecord(top, /* userLeaving= */ false, /* deactivateFocus= */ false);
+        } else if (stage == Stage.STOPPED) {
+          top.controller.restart();
+          top.controller.resume();
+          attachWindowIfNeeded(top.activity());
+          top.controller.pause();
+        } else if (stage == Stage.CREATED || stage == Stage.RESTARTED) {
+          top.controller.start();
+          top.controller.resume();
+          attachWindowIfNeeded(top.activity());
+          top.controller.pause();
+        }
       }
     }
   }
@@ -685,6 +1014,7 @@ final class ActivityTaskSupervisor {
   private void finalizeCoveredRecord(
       @Nullable ActivityRecord record,
       ActivityRecord currentForeground,
+      boolean remainsVisible,
       List<ActivityRecord> toDestroy) {
     if (record == null
         || record == currentForeground
@@ -696,7 +1026,7 @@ final class ActivityTaskSupervisor {
       queueResultIfNeeded(record);
       detachFromTaskAndMaps(record);
       destroyRecord(record);
-    } else {
+    } else if (!remainsVisible) {
       stopRecord(record);
     }
   }
@@ -885,11 +1215,28 @@ final class ActivityTaskSupervisor {
   }
 
   @Nullable
-  private ActivityRecord topVisibleRecord() {
+  private ActivityRecord topNonPinnedRecord() {
     List<Task> all = container.allTasksBottomToTop();
     for (int i = all.size() - 1; i >= 0; i--) {
       Task task = all.get(i);
-      if (!task.movedToBack) {
+      if (!task.movedToBack && task.windowingMode != WindowingMode.PINNED) {
+        ActivityRecord top = task.top();
+        if (top != null) {
+          return top;
+        }
+      }
+    }
+    return null;
+  }
+
+  @Nullable
+  private ActivityRecord topNonPinnedRecordOnDisplay(int displayId) {
+    List<Task> all = container.allTasksBottomToTop();
+    for (int i = all.size() - 1; i >= 0; i--) {
+      Task task = all.get(i);
+      if (task.displayId == displayId
+          && !task.movedToBack
+          && task.windowingMode != WindowingMode.PINNED) {
         ActivityRecord top = task.top();
         if (top != null) {
           return top;
@@ -922,25 +1269,64 @@ final class ActivityTaskSupervisor {
   }
 
   @Nullable
+  private ActivityRecord findPinnedActivity(ComponentName component) {
+    List<Task> all = container.allTasksBottomToTop();
+    for (int i = all.size() - 1; i >= 0; i--) {
+      Task task = all.get(i);
+      if (task.windowingMode == WindowingMode.PINNED) {
+        ActivityRecord found = task.findTopDown(component);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  @Nullable
   private Task findTaskByAffinity(
-      String affinity, @Nullable ActivityRecord sourceRecord, int displayId) {
+      String affinity,
+      @Nullable ActivityRecord sourceRecord,
+      int displayId,
+      @Nullable Task excludeTask,
+      WindowingMode targetWindowingMode,
+      @Nullable Rect launchBounds) {
     if (affinity.isEmpty()) {
       return null;
     }
     if (sourceRecord != null
+        && sourceRecord.task != excludeTask
         && !sourceRecord.task.singleInstance
         && sourceRecord.task.displayId == displayId
+        && matchesWindowingMode(sourceRecord.task, targetWindowingMode, launchBounds)
         && affinity.equals(sourceRecord.task.affinity)) {
       return sourceRecord.task;
     }
     List<Task> all = container.allTasksBottomToTop();
     for (int i = all.size() - 1; i >= 0; i--) {
       Task task = all.get(i);
-      if (!task.singleInstance && task.displayId == displayId && affinity.equals(task.affinity)) {
+      if (task != excludeTask
+          && !task.singleInstance
+          && task.displayId == displayId
+          && matchesWindowingMode(task, targetWindowingMode, launchBounds)
+          && affinity.equals(task.affinity)) {
         return task;
       }
     }
     return null;
+  }
+
+  private static boolean matchesWindowingMode(
+      Task task, WindowingMode targetMode, @Nullable Rect launchBounds) {
+    if (targetMode == WindowingMode.FREEFORM) {
+      if (task.windowingMode != WindowingMode.FREEFORM) {
+        return false;
+      }
+      if (launchBounds != null) {
+        return launchBounds.equals(task.bounds);
+      }
+    }
+    return true;
   }
 
   @Nullable
@@ -995,6 +1381,143 @@ final class ActivityTaskSupervisor {
     return display != null ? display.getDisplayId() : Display.DEFAULT_DISPLAY;
   }
 
+  private static boolean isDisplayPresent(int displayId) {
+    return DisplayManagerGlobal.getInstance().getDisplayInfo(displayId) != null;
+  }
+
+  @Nullable
+  private static Rect[] computeSplitBounds(int displayId) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null || displayInfo.logicalWidth <= 0 || displayInfo.logicalHeight <= 0) {
+      return null;
+    }
+    if (displayInfo.logicalWidth >= displayInfo.logicalHeight) {
+      int half = displayInfo.logicalWidth / 2;
+      return new Rect[] {
+        new Rect(0, 0, half, displayInfo.logicalHeight),
+        new Rect(half, 0, displayInfo.logicalWidth, displayInfo.logicalHeight)
+      };
+    } else {
+      int half = displayInfo.logicalHeight / 2;
+      return new Rect[] {
+        new Rect(0, 0, displayInfo.logicalWidth, half),
+        new Rect(0, half, displayInfo.logicalWidth, displayInfo.logicalHeight)
+      };
+    }
+  }
+
+  @Nullable
+  private static Rect computePipBounds(int displayId, @Nullable Object pipParams) {
+    DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+    if (displayInfo == null || displayInfo.logicalWidth <= 0 || displayInfo.logicalHeight <= 0) {
+      return null;
+    }
+    float aspectRatio = 16f / 9f;
+    if (pipParams != null) {
+      Rational rational = ReflectionHelpers.getField(pipParams, "mAspectRatio");
+      if (rational != null && rational.floatValue() > 0f) {
+        aspectRatio = rational.floatValue();
+      }
+    }
+    int pipWidth = Math.max(1, displayInfo.logicalWidth / 3);
+    int pipHeight = Math.max(1, Math.round(pipWidth / aspectRatio));
+    if (pipHeight > displayInfo.logicalHeight / 2) {
+      pipHeight = Math.max(1, displayInfo.logicalHeight / 2);
+      pipWidth = Math.max(1, Math.round(pipHeight * aspectRatio));
+    }
+    int right = Math.max(pipWidth, displayInfo.logicalWidth - PIP_MARGIN_PX);
+    int bottom = Math.max(pipHeight, displayInfo.logicalHeight - PIP_MARGIN_PX);
+    return new Rect(right - pipWidth, bottom - pipHeight, right, bottom);
+  }
+
+  private static Configuration computeConfigurationForBounds(
+      Activity activity, int displayId, @Nullable Rect bounds) {
+    Application app = RuntimeEnvironment.getApplication();
+    Configuration appConfig = new Configuration(app.getResources().getConfiguration());
+    Configuration newConfig;
+    if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O) {
+      if (bounds != null && !bounds.isEmpty()) {
+        newConfig = new Configuration(appConfig);
+        Configuration override =
+            WindowConfigurations.getWindowOverrideConfiguration(displayId, bounds);
+        if (override != null) {
+          newConfig.updateFrom(override);
+        }
+      } else {
+        newConfig = WindowConfigurations.getDisplayConfiguration(displayId, appConfig);
+      }
+      if (activity.getBaseContext() != app.getBaseContext()) {
+        DisplayMetrics metrics =
+            WindowConfigurations.getDisplayMetrics(
+                displayId, activity.getResources().getDisplayMetrics());
+        activity.getResources().updateConfiguration(newConfig, metrics);
+        reflector(ActivityReflector.class, activity).getCurrentConfig().setTo(newConfig);
+      }
+    } else {
+      newConfig = appConfig;
+    }
+    return newConfig;
+  }
+
+  @Nullable
+  private static Bundle buildLaunchOptions(Task targetTask, @Nullable Bundle originalOptions) {
+    boolean hasBounds = targetTask.bounds != null && !targetTask.bounds.isEmpty();
+    boolean needsDisplay =
+        RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O
+            && targetTask.displayId != Display.DEFAULT_DISPLAY;
+    if (!hasBounds && !needsDisplay) {
+      return originalOptions;
+    }
+    ActivityOptions opts =
+        originalOptions != null
+            ? ActivityOptions.fromBundle(originalOptions)
+            : ActivityOptions.makeBasic();
+    if (needsDisplay && opts.getLaunchDisplayId() == Display.INVALID_DISPLAY) {
+      opts.setLaunchDisplayId(targetTask.displayId);
+    }
+    if (hasBounds && (opts.getLaunchBounds() == null || opts.getLaunchBounds().isEmpty())) {
+      opts.setLaunchBounds(new Rect(targetTask.bounds));
+    }
+    return opts.toBundle();
+  }
+
+  private static void applyTaskBounds(Task task, @Nullable Rect bounds) {
+    for (ActivityRecord r : task.activities) {
+      applyActivityBounds(r.activity(), bounds);
+    }
+  }
+
+  private static void applyActivityBounds(Activity activity, @Nullable Rect bounds) {
+    IBinder token = reflector(ActivityReflector.class, activity).getToken();
+    if (token != null) {
+      ShadowWindowManagerGlobal.setActivityBounds(token, bounds);
+    }
+  }
+
+  private static void dispatchMultiWindowModeChanged(
+      ActivityRecord record, boolean inMultiWindow, Configuration newConfig) {
+    Activity activity = record.activity();
+    if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O) {
+      reflector(ActivityMultiWindowReflector.class, activity)
+          .dispatchMultiWindowModeChanged(inMultiWindow, new Configuration(newConfig));
+    } else {
+      reflector(ActivityMultiWindowReflector.class, activity)
+          .dispatchMultiWindowModeChanged(inMultiWindow);
+    }
+  }
+
+  private static void dispatchPictureInPictureModeChanged(
+      ActivityRecord record, boolean inPip, Configuration newConfig) {
+    Activity activity = record.activity();
+    if (RuntimeEnvironment.getApiLevel() >= VERSION_CODES.O) {
+      reflector(ActivityMultiWindowReflector.class, activity)
+          .dispatchPictureInPictureModeChanged(inPip, new Configuration(newConfig));
+    } else {
+      reflector(ActivityMultiWindowReflector.class, activity)
+          .dispatchPictureInPictureModeChanged(inPip);
+    }
+  }
+
   private static void attachWindowIfNeeded(Activity activity) {
     activity.getWindow().getAttributes().type = WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
     ActivityReflector activityReflector = reflector(ActivityReflector.class, activity);
@@ -1022,14 +1545,36 @@ final class ActivityTaskSupervisor {
     return new Handler(Looper.getMainLooper());
   }
 
+  @ForType(ActivityOptions.class)
+  private interface ActivityOptionsReflector {
+    int getLaunchWindowingMode();
+  }
+
+  @ForType(Activity.class)
+  private interface ActivityMultiWindowReflector {
+    // <= N_MR1
+    void dispatchMultiWindowModeChanged(boolean isInMultiWindowMode);
+
+    void dispatchPictureInPictureModeChanged(boolean isInPictureInPictureMode);
+
+    // >= O
+    void dispatchMultiWindowModeChanged(boolean isInMultiWindowMode, Configuration newConfig);
+
+    void dispatchPictureInPictureModeChanged(
+        boolean isInPictureInPictureMode, Configuration newConfig);
+  }
+
   static final class Task {
     final int taskId;
     final String affinity;
     final ComponentName rootComponent;
     final boolean singleInstance;
     final int displayId;
+    WindowingMode windowingMode;
+    @Nullable Rect bounds;
     boolean visible = true;
     boolean movedToBack = false;
+    boolean explicitMultiWindow = false;
     final List<ActivityRecord> activities = new ArrayList<>();
 
     Task(
@@ -1037,12 +1582,22 @@ final class ActivityTaskSupervisor {
         String affinity,
         ComponentName rootComponent,
         boolean singleInstance,
-        int displayId) {
+        int displayId,
+        WindowingMode windowingMode) {
       this.taskId = taskId;
       this.affinity = affinity;
       this.rootComponent = rootComponent;
       this.singleInstance = singleInstance;
       this.displayId = displayId;
+      this.windowingMode = windowingMode;
+    }
+
+    boolean isInMultiWindowMode() {
+      return windowingMode != WindowingMode.FULLSCREEN;
+    }
+
+    boolean isInPictureInPictureMode() {
+      return windowingMode == WindowingMode.PINNED;
     }
 
     boolean isEmpty() {
