@@ -427,6 +427,25 @@ public class ShadowConnectivityManagerTest {
 
   @Test
   @Config(minSdk = S)
+  public void registerSystemDefaultNetworkCallback_shouldAddCallback() {
+    ConnectivityManager.NetworkCallback callback = createSimpleCallback();
+    connectivityManager.registerSystemDefaultNetworkCallback(callback, new Handler());
+    assertThat(shadowOf(connectivityManager).getNetworkCallbacks()).containsExactly(callback);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void registerSystemDefaultNetworkCallback_unregisterRemovesCallback() {
+    ConnectivityManager.NetworkCallback callback = createSimpleCallback();
+    connectivityManager.registerSystemDefaultNetworkCallback(callback, new Handler());
+
+    connectivityManager.unregisterNetworkCallback(callback);
+
+    assertThat(shadowOf(connectivityManager).getNetworkCallbacks()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = S)
   public void registerBestMatchingNetworkCallback_shouldAddCallback() {
     NetworkRequest.Builder builder = new NetworkRequest.Builder();
     ConnectivityManager.NetworkCallback callback = createSimpleCallback();
@@ -960,6 +979,47 @@ public class ShadowConnectivityManagerTest {
     shadowOf(Looper.getMainLooper()).idle();
 
     assertThat(callback.events).containsExactly("available", "capabilities").inOrder();
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void setNetworkCapabilities_systemDefaultCallbackUsesHandler()
+      throws InterruptedException {
+    HandlerThread thread = new HandlerThread("system-default-network-callback");
+    thread.start();
+    try {
+      shadowOf(thread.getLooper()).pause();
+      List<Looper> callbackLoopers = new ArrayList<>();
+      RecordingNetworkCallback callback =
+          new RecordingNetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+              assertThat(Looper.myLooper()).isEqualTo(thread.getLooper());
+              super.onAvailable(network);
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+              super.onCapabilitiesChanged(network, capabilities);
+              callbackLoopers.add(Looper.myLooper());
+            }
+          };
+      connectivityManager.registerSystemDefaultNetworkCallback(
+          callback, new Handler(thread.getLooper()));
+      Network network = connectivityManager.getActiveNetwork();
+      NetworkCapabilities capabilities = ShadowNetworkCapabilities.newInstance();
+
+      shadowOf(connectivityManager).setNetworkCapabilities(network, capabilities);
+      shadowOf(Looper.getMainLooper()).idle();
+      assertThat(callback.events).isEmpty();
+      shadowOf(thread.getLooper()).idle();
+
+      assertThat(callback.events).containsExactly("available", "capabilities").inOrder();
+      assertThat(callbackLoopers).containsExactly(thread.getLooper());
+    } finally {
+      thread.quit();
+      thread.join();
+    }
   }
 
   @Test
