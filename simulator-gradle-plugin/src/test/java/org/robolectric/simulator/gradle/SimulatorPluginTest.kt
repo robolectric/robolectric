@@ -170,6 +170,15 @@ class SimulatorPluginTest {
   }
 
   @Test
+  fun simulate_startsRealActivities() {
+    val project = AndroidTestProject(tempFolder.root, extraBuildScript = PRINT_SIMULATE_JVM_ARGS)
+
+    val result = project.build("printSimulateJvmArgs")
+
+    assertThat(simulateJvmArgs(result)).contains("-Drobolectric.startRealActivities=true")
+  }
+
+  @Test
   fun simulate_bindsRealServices() {
     val project = AndroidTestProject(tempFolder.root, extraBuildScript = PRINT_SIMULATE_JVM_ARGS)
 
