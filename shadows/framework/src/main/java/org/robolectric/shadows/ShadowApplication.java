@@ -158,14 +158,6 @@ public class ShadowApplication extends ShadowContextWrapper {
   }
 
   /**
-   * @deprecated use PackageManager.queryBroadcastReceivers instead
-   */
-  @Deprecated
-  public List<BroadcastReceiver> getReceiversForIntent(Intent intent) {
-    return getShadowInstrumentation().getReceiversForIntent(intent);
-  }
-
-  /**
    * @return list of {@link Wrapper}s for registered receivers
    */
   public ImmutableList<Wrapper> getRegisteredReceivers() {
