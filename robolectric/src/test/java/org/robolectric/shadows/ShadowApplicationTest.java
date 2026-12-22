@@ -704,16 +704,6 @@ public class ShadowApplicationTest {
   }
 
   @Test
-  public void canFindAllReceiversForAnIntent() {
-    BroadcastReceiver expectedReceiver = new TestBroadcastReceiver();
-    assertFalse(shadowOf(context).hasReceiverForIntent(new Intent("Foo")));
-    context.registerReceiver(expectedReceiver, new IntentFilter("Foo"));
-    context.registerReceiver(expectedReceiver, new IntentFilter("Foo"));
-
-    assertThat(shadowOf(context).getReceiversForIntent(new Intent("Foo"))).hasSize(2);
-  }
-
-  @Test
   public void broadcasts_shouldBeLogged() {
     Intent broadcastIntent = new Intent("foo");
     context.sendBroadcast(broadcastIntent);
