@@ -127,12 +127,6 @@ public class ShadowTelephonyManager {
   private static final Map<Integer, String> line1Numbers =
       Collections.synchronizedMap(new LinkedHashMap<>());
 
-  // The call state, ringing number and line number of a manager with no context, such as one made
-  // with Shadow.newInstanceOf for setTelephonyManagerForSubscriptionId: its own, not shared.
-  private int localCallState = CALL_STATE_IDLE;
-  private String localIncomingPhoneNumber;
-  private String localLine1Number;
-
   /** The managers with listeners or callbacks, which a change of shared state is sent to. */
   private static final Set<ShadowTelephonyManager> listeningManagers =
       Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -466,9 +460,6 @@ public class ShadowTelephonyManager {
   }
 
   private int callState() {
-    if (!sharesState()) {
-      return localCallState;
-    }
     return callStates.getOrDefault(sharedStateKey(), CALL_STATE_IDLE);
   }
 
@@ -490,13 +481,8 @@ public class ShadowTelephonyManager {
     }
 
     int key = sharedStateKey();
-    if (sharesState()) {
-      callStates.put(key, callState);
-      incomingPhoneNumbers.put(key, incomingPhoneNumber);
-    } else {
-      localCallState = callState;
-      localIncomingPhoneNumber = incomingPhoneNumber;
-    }
+    callStates.put(key, callState);
+    incomingPhoneNumbers.put(key, incomingPhoneNumber);
 
     for (ShadowTelephonyManager manager : managersSharingState(key)) {
       for (PhoneStateListener listener : manager.getListenersForFlags(LISTEN_CALL_STATE)) {
@@ -514,12 +500,9 @@ public class ShadowTelephonyManager {
   private List<ShadowTelephonyManager> managersSharingState(int key) {
     List<ShadowTelephonyManager> managers = new ArrayList<>();
     managers.add(this);
-    if (!sharesState()) {
-      return managers;
-    }
     synchronized (listeningManagers) {
       for (ShadowTelephonyManager manager : listeningManagers) {
-        if (manager != this && manager.sharesState() && manager.sharedStateKey() == key) {
+        if (manager != this && manager.sharedStateKey() == key) {
           managers.add(manager);
         }
       }
@@ -538,17 +521,6 @@ public class ShadowTelephonyManager {
       return SubscriptionManager.DEFAULT_SUBSCRIPTION_ID;
     }
     return reflector(TelephonyManagerReflector.class, realTelephonyManager).getSubId();
-  }
-
-  /**
-   * Whether this manager shares its subscription's call state and line number with other contexts'
-   * managers. A manager made without a context, such as one a test made with {@code
-   * Shadow.newInstanceOf} to pass to {@link #setTelephonyManagerForSubscriptionId}, keeps its own,
-   * since all such managers report the default subscription.
-   */
-  private boolean sharesState() {
-    return realTelephonyManager != null
-        && reflector(TelephonyManagerReflector.class, realTelephonyManager).getContext() != null;
   }
 
   /**
@@ -949,16 +921,12 @@ public class ShadowTelephonyManager {
   @Implementation
   protected String getLine1Number() {
     checkReadPhoneStatePermission();
-    return sharesState() ? line1Numbers.get(sharedStateKey()) : localLine1Number;
+    return line1Numbers.get(sharedStateKey());
   }
 
   /** Sets the line number of this manager's subscription, for every context's manager. */
   public void setLine1Number(String line1Number) {
-    if (sharesState()) {
-      line1Numbers.put(sharedStateKey(), line1Number);
-    } else {
-      localLine1Number = line1Number;
-    }
+    line1Numbers.put(sharedStateKey(), line1Number);
   }
 
   @Implementation
@@ -1115,8 +1083,7 @@ public class ShadowTelephonyManager {
   protected void initListener(PhoneStateListener listener, int flags) {
     // grab the state "atomically" before doing callbacks, in case they modify the state
     int callState = callState();
-    String incomingPhoneNumber =
-        sharesState() ? incomingPhoneNumbers.get(sharedStateKey()) : localIncomingPhoneNumber;
+    String incomingPhoneNumber = incomingPhoneNumbers.get(sharedStateKey());
     List<CellInfo> allCellInfo = ShadowTelephonyManager.allCellInfo;
     CellLocation cellLocation = ShadowTelephonyManager.cellLocation;
     Object telephonyDisplayInfo = this.telephonyDisplayInfo;
@@ -2120,8 +2087,5 @@ public class ShadowTelephonyManager {
   private interface TelephonyManagerReflector {
     @Accessor("mSubId")
     int getSubId();
-
-    @Accessor("mContext")
-    Context getContext();
   }
 }

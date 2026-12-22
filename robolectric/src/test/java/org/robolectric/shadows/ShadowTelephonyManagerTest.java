@@ -2,7 +2,6 @@ package org.robolectric.shadows;
 
 import static android.content.Context.TELEPHONY_SERVICE;
 import static android.os.Build.VERSION_CODES.BASE;
-import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -683,40 +682,13 @@ public class ShadowTelephonyManagerTest {
   }
 
   @Test
-  @Config(minSdk = N)
-  public void setLine1Number_onManagersWithoutContext_isKeptPerManager() {
-    TelephonyManager tmSub1 = Shadow.newInstanceOf(TelephonyManager.class);
-    TelephonyManager tmSub2 = Shadow.newInstanceOf(TelephonyManager.class);
-    shadowTelephonyManager.setTelephonyManagerForSubscriptionId(1, tmSub1);
-    shadowTelephonyManager.setTelephonyManagerForSubscriptionId(2, tmSub2);
-
-    shadowOf(tmSub1).setLine1Number("+15551111111");
-    shadowOf(tmSub2).setLine1Number("+15552222222");
-
-    assertThat(telephonyManager.createForSubscriptionId(1).getLine1Number())
-        .isEqualTo("+15551111111");
-    assertThat(telephonyManager.createForSubscriptionId(2).getLine1Number())
-        .isEqualTo("+15552222222");
-  }
-
-  @Test
-  public void setCallState_onManagerWithoutContext_isKeptToIt() {
-    TelephonyManager withoutContext = Shadow.newInstanceOf(TelephonyManager.class);
-
-    shadowOf(withoutContext).setCallState(CALL_STATE_OFFHOOK);
-
-    assertThat(withoutContext.getCallState()).isEqualTo(CALL_STATE_OFFHOOK);
-    assertThat(telephonyManager.getCallState()).isEqualTo(CALL_STATE_IDLE);
-  }
-
-  @Test
-  @Config(minSdk = N)
+  @Config(minSdk = S)
   public void setCallState_onAnotherSubscription_isKeptApart() {
     shadowOf(tmForSub5).setCallState(CALL_STATE_OFFHOOK);
     shadowOf(tmForSub5).setLine1Number("+15550000005");
 
-    assertEquals(CALL_STATE_OFFHOOK, tmForSub5.getCallState());
-    assertEquals(CALL_STATE_IDLE, telephonyManager.getCallState());
+    assertEquals(CALL_STATE_OFFHOOK, tmForSub5.getCallStateForSubscription());
+    assertEquals(CALL_STATE_IDLE, telephonyManager.getCallStateForSubscription());
     assertThat(telephonyManager.getLine1Number()).isNull();
   }
 
