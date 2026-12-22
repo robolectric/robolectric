@@ -1,6 +1,7 @@
 package org.robolectric.shadows;
 
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
+import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -16,6 +17,7 @@ import static android.telephony.PhoneStateListener.LISTEN_NONE;
 import static android.telephony.PhoneStateListener.LISTEN_SERVICE_STATE;
 import static android.telephony.TelephonyManager.CALL_STATE_IDLE;
 import static android.telephony.TelephonyManager.CALL_STATE_RINGING;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.Manifest.permission;
 import android.annotation.CallSuper;
@@ -83,6 +85,8 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.ForType;
 
 /** Shadow for {@link TelephonyManager}. */
 @Implements(TelephonyManager.class)
@@ -1334,12 +1338,17 @@ public class ShadowTelephonyManager {
   }
 
   /**
-   * Returns {@code null} by default or the value specified via {@link
-   * #setTelephonyManagerForSubscriptionId(int, TelephonyManager)}
+   * Returns the value specified via {@link #setTelephonyManagerForSubscriptionId(int,
+   * TelephonyManager)}, or otherwise a new manager for {@code subId}, as on a device.
    */
-  @Implementation
+  @Implementation(minSdk = N)
   protected TelephonyManager createForSubscriptionId(int subId) {
-    return subscriptionIdsToTelephonyManagers.get(subId);
+    TelephonyManager telephonyManager = subscriptionIdsToTelephonyManagers.get(subId);
+    if (telephonyManager != null) {
+      return telephonyManager;
+    }
+    return reflector(TelephonyManagerReflector.class, realTelephonyManager)
+        .createForSubscriptionId(subId);
   }
 
   /** Sets the value returned by {@link TelephonyManager#createForSubscriptionId(int)}. */
@@ -2017,5 +2026,11 @@ public class ShadowTelephonyManager {
 
   public void setIccAuthentication(String iccAuthentication) {
     this.iccAuthentication = iccAuthentication;
+  }
+
+  @ForType(TelephonyManager.class)
+  interface TelephonyManagerReflector {
+    @Direct
+    TelephonyManager createForSubscriptionId(int subId);
   }
 }
