@@ -82,6 +82,16 @@ public class ShadowContextWrapper {
   }
 
   /**
+   * Returns all {@code Intent}s started by {@link ContextWrapper#startActivity(Intent)} without
+   * consuming them.
+   *
+   * @return the list of {@code Intent}s in the order they were started
+   */
+  public List<Intent> getAllStartedActivities() {
+    return getShadowInstrumentation().getAllStartedActivities();
+  }
+
+  /**
    * Clears all {@code Intent}s started by {@link
    * ContextWrapper#startActivity(android.content.Intent)}.
    */

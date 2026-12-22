@@ -89,10 +89,8 @@ public class ShadowInstrumentation {
 
   @RealObject protected Instrumentation realObject;
 
-  private final List<Intent> startedActivities = Collections.synchronizedList(new ArrayList<>());
-
-  @GuardedBy("startedActivities")
-  private final List<UserHandle> startedActivityUsers = new ArrayList<>();
+  private final List<StartedActivity> startedActivities =
+      Collections.synchronizedList(new ArrayList<>());
 
   private final List<IntentForResult> startedActivitiesForResults =
       Collections.synchronizedList(new ArrayList<>());
@@ -289,10 +287,7 @@ public class ShadowInstrumentation {
       int requestCode,
       Bundle options,
       @Nullable UserHandle userHandle) {
-    synchronized (startedActivities) {
-      startedActivities.add(intent);
-      startedActivityUsers.add(userHandle);
-    }
+    startedActivities.add(new StartedActivity(intent, userHandle));
     intentRequestCodeMap.put(
         new FilterComparison(intent), new TargetAndRequestCode(target, requestCode));
     startedActivitiesForResults.add(new IntentForResult(intent, requestCode, options));
@@ -622,9 +617,7 @@ public class ShadowInstrumentation {
       if (startedActivities.isEmpty()) {
         return null;
       }
-      int lastIndex = startedActivities.size() - 1;
-      startedActivityUsers.remove(lastIndex);
-      return startedActivities.remove(lastIndex);
+      return startedActivities.remove(startedActivities.size() - 1).intent;
     }
   }
 
@@ -633,7 +626,17 @@ public class ShadowInstrumentation {
       if (startedActivities.isEmpty()) {
         return null;
       }
-      return startedActivities.get(startedActivities.size() - 1);
+      return startedActivities.get(startedActivities.size() - 1).intent;
+    }
+  }
+
+  List<Intent> getAllStartedActivities() {
+    synchronized (startedActivities) {
+      List<Intent> intents = new ArrayList<>(startedActivities.size());
+      for (StartedActivity startedActivity : startedActivities) {
+        intents.add(startedActivity.intent);
+      }
+      return intents;
     }
   }
 
@@ -641,9 +644,8 @@ public class ShadowInstrumentation {
   Intent getNextStartedActivityForUser(UserHandle userHandle) {
     synchronized (startedActivities) {
       for (int i = startedActivities.size() - 1; i >= 0; i--) {
-        if (Objects.equals(startedActivityUsers.get(i), userHandle)) {
-          startedActivityUsers.remove(i);
-          return startedActivities.remove(i);
+        if (Objects.equals(startedActivities.get(i).userHandle, userHandle)) {
+          return startedActivities.remove(i).intent;
         }
       }
       return null;
@@ -654,8 +656,8 @@ public class ShadowInstrumentation {
   Intent peekNextStartedActivityForUser(UserHandle userHandle) {
     synchronized (startedActivities) {
       for (int i = startedActivities.size() - 1; i >= 0; i--) {
-        if (Objects.equals(startedActivityUsers.get(i), userHandle)) {
-          return startedActivities.get(i);
+        if (Objects.equals(startedActivities.get(i).userHandle, userHandle)) {
+          return startedActivities.get(i).intent;
         }
       }
       return null;
@@ -669,10 +671,7 @@ public class ShadowInstrumentation {
    * int, Bundle)}.
    */
   void clearNextStartedActivities() {
-    synchronized (startedActivities) {
-      startedActivities.clear();
-      startedActivityUsers.clear();
-    }
+    startedActivities.clear();
     startedActivitiesForResults.clear();
   }
 
@@ -1335,6 +1334,16 @@ public class ShadowInstrumentation {
         int requestCode,
         Bundle options,
         UserHandle user);
+  }
+
+  private static final class StartedActivity {
+    final Intent intent;
+    @Nullable final UserHandle userHandle;
+
+    StartedActivity(Intent intent, @Nullable UserHandle userHandle) {
+      this.intent = intent;
+      this.userHandle = userHandle;
+    }
   }
 
   private static final class BroadcastResultHolder {
