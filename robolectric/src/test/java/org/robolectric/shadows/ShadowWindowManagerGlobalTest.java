@@ -327,5 +327,6 @@ public class ShadowWindowManagerGlobalTest {
     View view = new View(ApplicationProvider.getApplicationContext());
     host.setView(view, /* width= */ 100, /* height= */ 100);
     assertThat(host.getView()).isEqualTo(view);
+    host.release();
   }
 }
