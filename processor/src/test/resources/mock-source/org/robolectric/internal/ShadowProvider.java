@@ -15,4 +15,8 @@ public interface ShadowProvider {
   default Map<String, String> getShadowPickerMap() {
     return Collections.emptyMap();
   }
+
+  default Collection<Map.Entry<String, String>> getSystemBinders() {
+    return Collections.emptyList();
+  }
 }

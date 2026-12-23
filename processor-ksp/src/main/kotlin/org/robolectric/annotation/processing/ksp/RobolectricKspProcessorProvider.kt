@@ -73,7 +73,9 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
       resetterInfos += declaration.companionObjectResetters(shadowInfo)
     }
 
-    if (shadowInfos.isNotEmpty() && !generated) {
+    val systemBinderInfos = findSystemBinders(resolver, sourceFiles)
+
+    if ((shadowInfos.isNotEmpty() || systemBinderInfos.isNotEmpty()) && !generated) {
       val dependencies = Dependencies(aggregating = true, *sourceFiles.toTypedArray())
       writeShadowProvider(
         codeGenerator = environment.codeGenerator,
@@ -83,6 +85,7 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
         priority = priority,
         shadowInfos = shadowInfos,
         resetterInfos = resetterInfos,
+        systemBinderInfos = systemBinderInfos,
       )
       writeServiceFile(
         codeGenerator = environment.codeGenerator,
@@ -94,4 +97,22 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
 
     return emptyList()
   }
+
+  /** Returns the `@SystemBinder` classes, and adds the files they are in to [sourceFiles]. */
+  private fun findSystemBinders(
+    resolver: Resolver,
+    sourceFiles: MutableSet<KSFile>,
+  ): List<SystemBinderInfo> =
+    resolver
+      .getSymbolsWithAnnotation(SYSTEM_BINDER_ANNOTATION)
+      .filterIsInstance<KSClassDeclaration>()
+      .mapNotNull { declaration ->
+        declaration.containingFile?.let(sourceFiles::add)
+        val systemBinderInfo = declaration.toSystemBinderInfo()
+        if (systemBinderInfo == null) {
+          environment.logger.error("Unable to resolve @SystemBinder interface", declaration)
+        }
+        systemBinderInfo
+      }
+      .toList()
 }

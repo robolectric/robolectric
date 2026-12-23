@@ -6,10 +6,12 @@ import com.google.common.collect.ImmutableSet;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic.Kind;
+import org.robolectric.annotation.processing.Helpers;
 import org.robolectric.annotation.processing.RobolectricModel;
 
 /** Validator that checks usages of {@link org.robolectric.annotation.Implementation}. */
@@ -17,8 +19,20 @@ public class ImplementationValidator extends FoundOnImplementsValidator {
   public static final ImmutableSet<String> METHODS_ALLOWED_TO_BE_PUBLIC =
       ImmutableSet.of("toString", "hashCode", "equals");
 
+  private final TypeElement systemBinderType =
+      elements.getTypeElement(SystemBinderValidator.SYSTEM_BINDER_CLASS);
+
   public ImplementationValidator(RobolectricModel.Builder modelBuilder, ProcessingEnvironment env) {
     super(modelBuilder, env, "org.robolectric.annotation.Implementation");
+  }
+
+  @Override
+  public void init(Element elem, Element p) {
+    if (Helpers.getAnnotationMirror(types, p, systemBinderType) != null) {
+      initWithoutImplements(elem, p);
+    } else {
+      super.init(elem, p);
+    }
   }
 
   @Override

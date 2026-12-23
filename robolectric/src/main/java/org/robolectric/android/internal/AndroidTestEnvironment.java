@@ -195,6 +195,7 @@ public class AndroidTestEnvironment implements TestEnvironment {
     Config config = configuration.get(Config.class);
 
     ConfigurationRegistry.instance = new ConfigurationRegistry(configuration.map());
+    SystemBinders.setShadowProviders(shadowProviders);
     if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING && apiLevel < UPSIDE_DOWN_CAKE) {
       throw new UnsupportedOperationException(
           "RUNNING mode is not supported on API < UPSIDE_DOWN_CAKE");
@@ -870,6 +871,7 @@ public class AndroidTestEnvironment implements TestEnvironment {
         exceptions.add(e);
       }
     }
+    SystemBinders.reset();
 
     if (!exceptions.isEmpty()) {
       Throwable first = exceptions.remove(0);

@@ -32,3 +32,6 @@ internal data class ResetterInfo(
   val shadowClassName: String,
   val actualBinaryName: String,
 )
+
+/** The binary names of a `@SystemBinder` class and the binder interface it implements. */
+internal data class SystemBinderInfo(val interfaceName: String, val implementationName: String)

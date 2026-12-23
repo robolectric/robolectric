@@ -13,6 +13,7 @@ import com.google.devtools.ksp.symbol.Modifier
 import java.util.Locale
 
 internal const val IMPLEMENTS_ANNOTATION = "org.robolectric.annotation.Implements"
+internal const val SYSTEM_BINDER_ANNOTATION = "org.robolectric.annotation.SystemBinder"
 private const val RESETTER_ANNOTATION = "org.robolectric.annotation.Resetter"
 private const val JVM_STATIC_ANNOTATION = "kotlin.jvm.JvmStatic"
 private const val DEFAULT_SHADOW_PICKER =
@@ -107,6 +108,12 @@ internal fun KSClassDeclaration.toShadowInfo(resolver: Resolver): ShadowInfo? {
     maxSdk = implementsAnnotation.typedArgument("maxSdk", -1),
     actualIsPublic = actualDeclaration?.isPublic() == true,
   )
+}
+
+/** Returns a [SystemBinderInfo] for this class, or `null` if its interface doesn't resolve. */
+internal fun KSClassDeclaration.toSystemBinderInfo(): SystemBinderInfo? {
+  val binderInterface = findAnnotation(SYSTEM_BINDER_ANNOTATION)?.typeDeclaration("value")
+  return binderInterface?.let { SystemBinderInfo(it.binaryName(), binaryName()) }
 }
 
 private fun KSAnnotated.hasAnnotation(annotationName: String): Boolean =

@@ -42,4 +42,15 @@ public interface ShadowProvider {
   default Map<String, String> getShadowPickerMap() {
     return Collections.emptyMap();
   }
+
+  /**
+   * Return a collection of Map.Entry objects representing the mapping of binder interface name to
+   * the name of the {@link org.robolectric.annotation.SystemBinder} class that implements it.
+   *
+   * <p>As with {@link #getShadows()}, an interface may have multiple implementations that only
+   * differ by SDK level.
+   */
+  default Collection<Entry<String, String>> getSystemBinders() {
+    return Collections.emptyList();
+  }
 }

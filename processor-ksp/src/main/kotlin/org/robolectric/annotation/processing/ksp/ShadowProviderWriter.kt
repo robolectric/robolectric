@@ -17,6 +17,7 @@ internal fun writeShadowProvider(
   priority: Int,
   shadowInfos: List<ShadowInfo>,
   resetterInfos: List<ResetterInfo>,
+  systemBinderInfos: List<SystemBinderInfo>,
 ) {
   codeGenerator
     .createNewFile(
@@ -32,6 +33,7 @@ internal fun writeShadowProvider(
         priority,
         shadowInfos,
         resetterInfos,
+        systemBinderInfos,
         output,
       )
     }
@@ -44,6 +46,7 @@ internal fun generateShadowProviderContent(
   priority: Int,
   shadowInfos: List<ShadowInfo>,
   resetterInfos: List<ResetterInfo>,
+  systemBinderInfos: List<SystemBinderInfo>,
   output: OutputStream,
 ) {
   val shadowsByActual =
@@ -141,7 +144,26 @@ internal fun generateShadowProviderContent(
   output.writeText("  public Map<String, String> getShadowPickerMap() {\n")
   output.writeText("    return SHADOW_PICKER_MAP;\n")
   output.writeText("  }\n")
+
+  writeSystemBinders(systemBinderInfos, output)
   output.writeText("}\n")
+}
+
+private fun writeSystemBinders(systemBinderInfos: List<SystemBinderInfo>, output: OutputStream) {
+  if (systemBinderInfos.isEmpty()) {
+    return
+  }
+  output.writeText("\n  @Override\n")
+  output.writeText("  public Collection<Map.Entry<String, String>> getSystemBinders() {\n")
+  output.writeText("    List<Map.Entry<String, String>> systemBinders = new ArrayList<>();\n")
+  systemBinderInfos.sortedBy(SystemBinderInfo::implementationName).forEach { systemBinder ->
+    output.writeText(
+      "    systemBinders.add(new AbstractMap.SimpleImmutableEntry<>(" +
+        "\"${systemBinder.interfaceName}\", \"${systemBinder.implementationName}\"));\n",
+    )
+  }
+  output.writeText("    return systemBinders;\n")
+  output.writeText("  }\n")
 }
 
 /**

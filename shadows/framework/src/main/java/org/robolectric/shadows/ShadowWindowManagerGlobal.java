@@ -1,6 +1,5 @@
 package org.robolectric.shadows;
 
-import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.CINNAMON_BUN;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
@@ -16,7 +15,6 @@ import static android.view.WindowInsets.Type.navigationBars;
 import static android.view.WindowInsets.Type.statusBars;
 import static android.view.WindowInsets.Type.systemBars;
 import static com.google.common.base.Preconditions.checkState;
-import static java.util.Arrays.stream;
 import static java.util.Objects.requireNonNull;
 import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.shadows.ShadowView.useRealGraphics;
@@ -32,7 +30,6 @@ import android.graphics.Insets;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManagerGlobal;
-import android.os.Binder;
 import android.os.IBinder;
 import android.os.RemoteException;
 import android.os.ServiceManager;
@@ -44,7 +41,6 @@ import android.view.IWindow;
 import android.view.IWindowManager;
 import android.view.IWindowSession;
 import android.view.InputChannel;
-import android.view.InsetsSource;
 import android.view.InsetsSourceControl;
 import android.view.InsetsState;
 import android.view.SurfaceControl;
@@ -57,16 +53,14 @@ import android.view.WindowRelayoutResult;
 import android.window.ActivityWindowInfo;
 import android.window.ClientWindowFrames;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import java.lang.reflect.Array;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map.Entry;
-import java.util.Optional;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.internal.SystemBinders;
 import org.robolectric.android.internal.WindowConfigurations;
 import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
@@ -78,7 +72,6 @@ import org.robolectric.shadows.ShadowViewRootImpl.ViewRootImplReflector;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 import org.robolectric.util.reflector.Accessor;
-import org.robolectric.util.reflector.Constructor;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 
@@ -86,8 +79,6 @@ import org.robolectric.util.reflector.Static;
 @SuppressWarnings("unused") // Unused params are implementations of Android SDK methods.
 @Implements(value = WindowManagerGlobal.class, isInAndroidSdk = false)
 public class ShadowWindowManagerGlobal {
-  protected WindowSessionDelegate windowSessionDelegate = createWindowSessionDelegate();
-
   protected static IWindowSession windowSession;
 
   @Resetter
@@ -148,65 +139,9 @@ public class ShadowWindowManagerGlobal {
   @Implementation
   protected static synchronized IWindowSession getWindowSession() {
     if (windowSession == null) {
-      windowSession = createWindowSession();
+      windowSession = SystemBinders.createProxy(IWindowSession.class);
     }
     return windowSession;
-  }
-
-  @SuppressWarnings("unchecked") // Cast args to IWindowSession methods
-  protected static IWindowSession createWindowSession() {
-    // Use Proxy.newProxyInstance instead of ReflectionHelpers.createDelegatingProxy as there are
-    // too many variants of 'add', 'addToDisplay', and 'addToDisplayAsUser', some of which have
-    // arg types that don't exist any more.
-    WindowSessionDelegate windowSessionDelegate = getWindowSessionDelegate();
-    return (IWindowSession)
-        Proxy.newProxyInstance(
-            IWindowSession.class.getClassLoader(),
-            new Class<?>[] {IWindowSession.class},
-            (proxy, method, args) -> {
-              String methodName = method.getName();
-              switch (methodName) {
-                case "add": // SDK 16
-                case "addToDisplay": // SDK 17-29
-                case "addToDisplayAsUser": // SDK 30+
-                  return windowSessionDelegate.addToDisplay(args);
-                case "remove":
-                  windowSessionDelegate.remove(args);
-                  return null;
-                case "relayout":
-                case "relayout2":
-                  return windowSessionDelegate.relayout(args);
-                case "getInTouchMode":
-                  return windowSessionDelegate.getInTouchMode();
-                case "performDrag":
-                  return windowSessionDelegate.performDrag(args);
-                case "prepareDrag":
-                  return windowSessionDelegate.prepareDrag();
-                case "setInTouchMode":
-                  windowSessionDelegate.setInTouchMode((boolean) args[0]);
-                  return null;
-                case "reportSystemGestureExclusionChanged":
-                  windowSessionDelegate.systemGestureExclusionRects = (List<Rect>) args[1];
-                  return null;
-                case "insetsModified":
-                case "updateRequestedVisibilities":
-                case "updateRequestedVisibleTypes":
-                  windowSessionDelegate.updateInsets(args);
-                  return null;
-                case "grantInputChannel":
-                  if (method.getReturnType().equals(InputChannel.class)) {
-                    if (ReflectionHelpers.hasConstructor(InputChannel.class)) {
-                      return callConstructor(InputChannel.class);
-                    } else {
-                      return callConstructor(
-                          InputChannel.class, ClassParameter.from(long.class, 0L));
-                    }
-                  }
-                  return null;
-                default:
-                  return ReflectionHelpers.defaultValueForType(method.getReturnType().getName());
-              }
-            });
   }
 
   @Implementation
@@ -247,32 +182,11 @@ public class ShadowWindowManagerGlobal {
     List<ViewRootImpl> getRoots();
   }
 
-  @ForType(className = "android.view.AddWindowResult")
-  interface AddWindowResultReflector {
-    @Constructor
-    Object newInstance();
-
-    @Accessor("relayoutResult")
-    WindowRelayoutResult getRelayoutResult();
-
-    @Accessor("relayoutResult")
-    void setRelayoutResult(WindowRelayoutResult relayoutResult);
-
-    @Accessor("returnCode")
-    void setReturnCode(int returnCode);
-
-    @Accessor("appVisible")
-    void setAppVisible(boolean appVisible);
-
-    @Accessor("inTouchMode")
-    void setInTouchMode(boolean inTouchMode);
-  }
-
   /**
-   * Delegate for {@link IWindowSession} that contains methods to intercept calls to the underlying
-   * {@link IWindowSession} and track window state.
+   * The behavior of {@link WindowSessionImpl}, and the state of the windows, independent of the
+   * {@link IWindowSession} signatures of each SDK.
    */
-  protected static class WindowSessionDelegate {
+  static class WindowSessionDelegate {
     private final LinkedHashMap<IWindow, WindowInfo> windows = new LinkedHashMap<>();
 
     // From WindowManagerGlobal (was WindowManagerImpl in JB).
@@ -285,180 +199,137 @@ public class ShadowWindowManagerGlobal {
     @Nullable protected ClipData lastDragClipData;
     @Nullable public List<Rect> systemGestureExclusionRects;
 
-    protected Object addToDisplay(Object[] args) {
-      int sdk = getApiLevel();
-      WindowInfo windowInfo = windows.computeIfAbsent((IWindow) args[0], id -> new WindowInfo());
-      int displayId = (int) args[sdk <= R ? 4 : 3];
+    /**
+     * Adds a window, and returns the state to write to the results of the call.
+     *
+     * @param outControls the insets controls to fill in, on SDKs that need them to apply changes
+     */
+    WindowInfo add(
+        IWindow window,
+        WindowManager.LayoutParams attrs,
+        int displayId,
+        @Nullable InsetsSourceControl[] outControls) {
+      WindowInfo windowInfo = windows.computeIfAbsent(window, id -> new WindowInfo());
       // TODO: This is to allow window insets to be keyed per display, i.e. a window has requested
       //  insets visibility changed before it was added to a display, does android actually allow
       //  per display window inset visibilities?
-      if (sdk >= R) {
+      if (getApiLevel() >= R) {
         applyInsets(displayId, windowInfo.requestedVisibleTypes);
       }
       windowInfo.displayId = displayId;
 
       // Create some insets source controls otherwise the insets controller will not apply changes.
-      if (sdk >= R && sdk < UPSIDE_DOWN_CAKE) {
-        populateInsetSourceControls(windowInfo, findFirst(InsetsSourceControl[].class, args));
+      if (outControls != null) {
+        populateInsetSourceControls(windowInfo, outControls);
         windowInfo.hasInsetsControl = true;
         transferWindowInsetsControlTo(windowInfo);
       }
-      Rect[] rects = findAll(Rect.class, args);
-      int rectIdx = 0;
-      Object addWindowResult = null;
-      AddWindowResultReflector addWindowResultReflector = null;
-      if (sdk <= R) {
-        configureWindowFrames(
-            windowInfo,
-            /* inAttrs= */ (WindowManager.LayoutParams) args[2],
-            /* requestedSize= */ null,
-            /* outFrame= */ sdk >= P && rects.length > rectIdx ? rects[rectIdx++] : null,
-            /* outContentInsets= */ rects[rectIdx++],
-            /* outVisibleInsets= */ null,
-            /* outStableInsets= */ rects[rectIdx],
-            /* outInsetsState= */ sdk >= Q ? findFirst(InsetsState.class, args) : null);
-      } else { // post insets migration
-        Optional<WindowRelayoutResult> layout = Optional.empty();
-        if (sdk > CINNAMON_BUN) {
-          addWindowResult = reflector(AddWindowResultReflector.class).newInstance();
-          addWindowResultReflector = reflector(AddWindowResultReflector.class, addWindowResult);
-          addWindowResultReflector.setRelayoutResult(new WindowRelayoutResult());
-          Configuration configuration =
-              RuntimeEnvironment.getApplication().getResources().getConfiguration();
-          addWindowResultReflector
-              .getRelayoutResult()
-              .mergedConfiguration
-              .setConfiguration(configuration, configuration);
-          layout = Optional.of(addWindowResultReflector.getRelayoutResult());
-        } else if (sdk >= VANILLA_ICE_CREAM) {
-          layout = findFirstOpt(WindowRelayoutResult.class, args);
-        }
-        configureWindowFrames(
-            windowInfo,
-            /* inAttrs= */ (WindowManager.LayoutParams) args[1],
-            /* requestedSize= */ null,
-            /* outFrame= */ layout.isPresent() ? layout.get().frames.frame : null,
-            /* outContentInsets= */ null,
-            /* outVisibleInsets= */ null,
-            /* outStableInsets= */ null,
-            /* outInsetsState= */ layout.isPresent()
-                ? layout.get().insetsState
-                : findFirst(InsetsState.class, args));
-        if (rects.length > 0) {
-          rects[0].set(0, 0, -1, -1);
-        }
-      }
+      configureWindowFrames(windowInfo, attrs, /* requestedSize= */ null);
+      return windowInfo;
+    }
 
-      int res = 0;
+    /** Returns the flags that adding a window returns. */
+    int getAddFlags() {
+      int flags = 0;
       // Temporarily enable this based on a system property to allow for test migration. This will
       // eventually be updated to default and true and eventually removed, Robolectric's previous
       // behavior of not marking windows as visible by default is a bug. This flag should only be
       // used as a temporary toggle during migration.
       if (useRealGraphics()
           || "true".equals(System.getProperty("robolectric.areWindowsMarkedVisible", "false"))) {
-        res |= ADD_FLAG_APP_VISIBLE;
+        flags |= ADD_FLAG_APP_VISIBLE;
         if (getApiLevel() >= TIRAMISU && getApiLevel() <= UPSIDE_DOWN_CAKE) {
           // real draw support in Robolectric requires BLAST, but its only enabled by default in
           // in VANILLA_ICE_CREAM. Turn on the flag to enable it
-          res |= 0x8 /* ADD_FLAG_USE_BLAST */;
+          flags |= 0x8 /* ADD_FLAG_USE_BLAST */;
         }
       }
-      res |= inTouchMode ? ADD_FLAG_IN_TOUCH_MODE : 0;
-      if (addWindowResultReflector != null) {
-        addWindowResultReflector.setReturnCode(res);
-        addWindowResultReflector.setAppVisible((res & ADD_FLAG_APP_VISIBLE) != 0);
-        addWindowResultReflector.setInTouchMode((res & ADD_FLAG_IN_TOUCH_MODE) != 0);
-        return addWindowResult;
-      }
-      return res;
+      flags |= inTouchMode ? ADD_FLAG_IN_TOUCH_MODE : 0;
+      return flags;
     }
 
-    protected void remove(Object[] args) {
-      IWindow window = (IWindow) args[0];
+    void remove(IWindow window) {
       windows.remove(window);
       // TODO: This transfers control to the last window, should there be another heuristic here?
       // TODO: Streams.findLast is not available in Android Guava yet.
       transferWindowInsetsControlTo(windows.values().stream().reduce((a, b) -> b).orElse(null));
     }
 
-    protected int relayout(Object[] args) {
-      int sdk = getApiLevel();
-      WindowRelayoutResult windowLayoutResult =
-          sdk >= VANILLA_ICE_CREAM ? findFirst(WindowRelayoutResult.class, args) : null;
-
-      // Simulate initializing the SurfaceControl member object, which happens during this method.
-      if (sdk >= Q) {
-        SurfaceControl surfaceControl = null;
-        if (sdk >= VANILLA_ICE_CREAM && sdk <= BAKLAVA && windowLayoutResult != null) {
-          surfaceControl = ReflectionHelpers.getField(windowLayoutResult, "surfaceControl");
-        } else {
-          surfaceControl = findFirstOpt(SurfaceControl.class, args).orElse(null);
-        }
-        if (surfaceControl == null && sdk >= CINNAMON_BUN) {
-          // On CINNAMON_BUN+ ViewRootImpl only passes its SurfaceControl when the window is
-          // visible, and destroys its Surface after relayout if the SurfaceControl is invalid.
-          // Initialize it anyway so windows that aren't marked visible keep a valid Surface, as
-          // on earlier SDKs.
-          SurfaceControl rootSurfaceControl = findViewRootSurfaceControl((IWindow) args[0]);
-          if (rootSurfaceControl != null && !rootSurfaceControl.isValid()) {
-            surfaceControl = rootSurfaceControl;
-          }
-        }
-        if (surfaceControl != null) {
-          Shadow.<ShadowSurfaceControl>extract(surfaceControl).initializeNativeObject();
-        }
-      }
-
-      IWindow window = (IWindow) args[0];
+    /**
+     * Lays a window out, and returns the state to write to the results of the call, or null if the
+     * window wasn't added.
+     *
+     * @param outControls the insets controls to fill in, on SDKs that need them to apply changes
+     */
+    @Nullable
+    WindowInfo relayout(
+        IWindow window,
+        @Nullable WindowManager.LayoutParams attrs,
+        int requestedWidth,
+        int requestedHeight,
+        @Nullable InsetsSourceControl[] outControls) {
       WindowInfo windowInfo = windows.get(window);
       // In legacy looper mode relayout can be called out of order with add so just ignore it.
       // TODO: In paused looper mode the material SnackbarManager static instance leaks state
       //  between tests and triggers relayout on window roots that are cleared, for now just ignore
       //  them here, but ideally this library would not leak state between tests.
-      if (windowInfo != null) {
-        if (sdk >= R && sdk < UPSIDE_DOWN_CAKE) {
-          InsetsSourceControl[] controls = findFirst(InsetsSourceControl[].class, args);
-          if (windowInfo.hasInsetsControl) {
-            populateInsetSourceControls(windowInfo, controls);
-          } else {
-            Arrays.fill(controls, null);
-          }
-        }
-        Rect[] rects = findAll(Rect.class, args);
-        int requestedSizeIdx = sdk < S ? 3 : 2;
-        configureWindowFrames(
-            requireNonNull(windowInfo),
-            /* inAttrs= */ (WindowManager.LayoutParams) args[sdk <= R ? 2 : 1],
-            /* requestedSize= */ new Point(
-                (int) args[requestedSizeIdx], (int) args[requestedSizeIdx + 1]),
-            /* outFrame= */ rects.length > 0
-                ? rects[0]
-                : (windowLayoutResult != null
-                        ? windowLayoutResult.frames
-                        : findFirst(ClientWindowFrames.class, args))
-                    .frame,
-            /* outContentInsets= */ sdk <= R ? rects[2] : null,
-            /* outVisibleInsets= */ sdk <= R ? rects[3] : null,
-            /* outStableInsets= */ sdk <= R ? rects[4] : null,
-            /* outInsetsState= */ sdk >= Q
-                ? (windowLayoutResult != null
-                    ? windowLayoutResult.insetsState
-                    : findFirst(InsetsState.class, args))
-                : null);
-        // A window on another display gets that display's configuration.
-        if (WindowConfigurations.getDisplayOverrideConfiguration(windowInfo.displayId) != null) {
-          MergedConfiguration mergedConfiguration = getMergedConfiguration(windowInfo.displayId);
-          if (windowLayoutResult != null) {
-            windowLayoutResult.mergedConfiguration.setTo(mergedConfiguration);
-          } else {
-            findFirstOpt(MergedConfiguration.class, args)
-                .ifPresent(
-                    outMergedConfiguration -> outMergedConfiguration.setTo(mergedConfiguration));
-          }
+      if (windowInfo == null) {
+        return null;
+      }
+      if (outControls != null) {
+        if (windowInfo.hasInsetsControl) {
+          populateInsetSourceControls(windowInfo, outControls);
+        } else {
+          Arrays.fill(outControls, null);
         }
       }
+      configureWindowFrames(windowInfo, attrs, new Point(requestedWidth, requestedHeight));
+      return windowInfo;
+    }
 
+    /** Lays a window out, and writes the results that S and later have. Returns the flags. */
+    int relayout(
+        IWindow window,
+        LayoutParams attrs,
+        int requestedWidth,
+        int requestedHeight,
+        ClientWindowFrames outFrames,
+        MergedConfiguration outMergedConfiguration,
+        @Nullable SurfaceControl outSurfaceControl,
+        InsetsState outInsetsState,
+        @Nullable InsetsSourceControl[] outControls) {
+      initializeSurfaceControl(outSurfaceControl);
+      WindowInfo info = relayout(window, attrs, requestedWidth, requestedHeight, outControls);
+      if (info != null) {
+        info.put(outFrames.frame, null, null, null, outInsetsState);
+        info.putConfiguration(outMergedConfiguration);
+      }
+      return getRelayoutFlags();
+    }
+
+    /** Returns the flags that laying a window out returns. */
+    int getRelayoutFlags() {
       return inTouchMode ? RELAYOUT_RES_IN_TOUCH_MODE : 0;
+    }
+
+    /** Simulates initializing the SurfaceControl, which happens during relayout. */
+    void initializeSurfaceControl(@Nullable SurfaceControl surfaceControl) {
+      if (surfaceControl != null) {
+        Shadow.<ShadowSurfaceControl>extract(surfaceControl).initializeNativeObject();
+      }
+    }
+
+    /**
+     * Returns the SurfaceControl of the ViewRootImpl that owns {@code window}, if it is invalid.
+     *
+     * <p>On CINNAMON_BUN+ ViewRootImpl only passes its SurfaceControl to relayout when the window
+     * is visible, and destroys its Surface after relayout if the SurfaceControl is invalid. This
+     * lets windows that aren't marked visible keep a valid Surface, as on earlier SDKs.
+     */
+    @Nullable
+    SurfaceControl findInvalidRootSurfaceControl(IWindow window) {
+      SurfaceControl surfaceControl = findViewRootSurfaceControl(window);
+      return surfaceControl != null && !surfaceControl.isValid() ? surfaceControl : null;
     }
 
     /** Returns the SurfaceControl of the ViewRootImpl that owns {@code window}, if any. */
@@ -479,12 +350,7 @@ public class ShadowWindowManagerGlobal {
     private void configureWindowFrames(
         WindowInfo windowInfo,
         @Nullable WindowManager.LayoutParams inAttrs,
-        Point requestedSize,
-        Rect outFrame,
-        Rect outContentInsets,
-        Rect outVisibleInsets,
-        Rect outStableInsets,
-        InsetsState outInsetsState) {
+        @Nullable Point requestedSize) {
       SystemUi systemUi = systemUiForDisplay(windowInfo.displayId);
       DisplayInfo displayInfo =
           DisplayManagerGlobal.getInstance().getDisplayInfo(windowInfo.displayId);
@@ -523,7 +389,6 @@ public class ShadowWindowManagerGlobal {
         Gravity.applyDisplay(attrs.gravity, contentFrame, windowInfo.frame);
       }
       systemUiForDisplay(windowInfo.displayId).putInsets(windowInfo);
-      windowInfo.put(outFrame, outContentInsets, outVisibleInsets, outStableInsets, outInsetsState);
     }
 
     public boolean getInTouchMode() {
@@ -534,40 +399,9 @@ public class ShadowWindowManagerGlobal {
       this.inTouchMode = inTouchMode;
     }
 
-    public IBinder prepareDrag() {
-      return new Binder();
-    }
-
-    public Object performDrag(Object[] args) {
-      // Extract the clipData param. It is null if the drag was started without any data, which
-      // View#startDragAndDrop allows.
-      lastDragClipData = findFirstOpt(ClipData.class, args).orElse(null);
-      // In P (SDK 28), the return type changed from boolean to Binder.
-      return getApiLevel() >= P ? new Binder() : true;
-    }
-
-    public void updateInsets(Object[] args) {
-      int sdk = getApiLevel();
-      checkState(sdk >= R);
-      IWindow window = (IWindow) args[0];
+    void updateRequestedVisibleTypes(IWindow window, int requestedVisibleTypes) {
       WindowInfo windowInfo = windows.computeIfAbsent(window, id -> new WindowInfo());
-      if (sdk <= S) {
-        InsetsState state = (InsetsState) args[1];
-        InsetsSource statusBar = state.peekSource(ShadowInsetsState.STATUS_BARS);
-        InsetsSource navBar = state.peekSource(ShadowInsetsState.NAVIGATION_BARS);
-        windowInfo.requestedVisibleTypes =
-            (statusBar == null || statusBar.isVisible() ? statusBars() : 0)
-                | (navBar == null || navBar.isVisible() ? navigationBars() : 0);
-      } else if (sdk <= TIRAMISU) {
-        InsetsVisibilitiesReflector visibilities =
-            reflector(InsetsVisibilitiesReflector.class, args[1]);
-        boolean statusBar = visibilities.getVisibility(ShadowInsetsState.STATUS_BARS);
-        boolean navBar = visibilities.getVisibility(ShadowInsetsState.NAVIGATION_BARS);
-        windowInfo.requestedVisibleTypes =
-            (statusBar ? statusBars() : 0) | (navBar ? navigationBars() : 0);
-      } else {
-        windowInfo.requestedVisibleTypes = (int) args[1];
-      }
+      windowInfo.requestedVisibleTypes = requestedVisibleTypes;
       if (windowInfo.displayId != -1) {
         applyInsets(windowInfo.displayId, windowInfo.requestedVisibleTypes);
       }
@@ -637,15 +471,7 @@ public class ShadowWindowManagerGlobal {
     void sendResize(IWindow window) {
       int sdk = getApiLevel();
       WindowInfo windowInfo = requireNonNull(windows.get(window));
-      configureWindowFrames(
-          windowInfo,
-          windowInfo.attrs,
-          /* requestedSize= */ null,
-          /* outFrame= */ null,
-          /* outContentInsets= */ null,
-          /* outVisibleInsets= */ null,
-          /* outStableInsets= */ null,
-          /* outInsetsState= */ null);
+      configureWindowFrames(windowInfo, windowInfo.attrs, /* requestedSize= */ null);
       Configuration configuration =
           RuntimeEnvironment.getApplication().getResources().getConfiguration();
       ClassParameterBuilder args = new ClassParameterBuilder();
@@ -792,12 +618,13 @@ public class ShadowWindowManagerGlobal {
       }
     }
 
+    /** Writes the state to the results that are not null. */
     void put(
-        Rect outFrame,
-        Rect outContentInsets,
-        Rect outVisibleInsets,
-        Rect outStableInsets,
-        InsetsState outInsetsState) {
+        @Nullable Rect outFrame,
+        @Nullable Rect outContentInsets,
+        @Nullable Rect outVisibleInsets,
+        @Nullable Rect outStableInsets,
+        @Nullable InsetsState outInsetsState) {
       if (outFrame != null) {
         outFrame.set(frame);
       }
@@ -814,37 +641,17 @@ public class ShadowWindowManagerGlobal {
         outInsetsState.set(insetsState, /* copySources= */ true);
       }
     }
-  }
 
-  private static <T> T findFirst(Class<T> type, Object[] args) {
-    return type.cast(stream(args).filter(type::isInstance).findFirst().get());
-  }
-
-  private static Object findFirst(String typeClassName, Object[] args) {
-    for (Object arg : args) {
-      if (arg != null && arg.getClass().getName().equals(typeClassName)) {
-        return arg;
+    /** Writes the display's configuration, if the window is on a display that has its own. */
+    void putConfiguration(MergedConfiguration outMergedConfiguration) {
+      if (WindowConfigurations.getDisplayOverrideConfiguration(displayId) != null) {
+        outMergedConfiguration.setTo(WindowSessionDelegate.getMergedConfiguration(displayId));
       }
     }
-    throw new IllegalStateException("Could not find arg of type " + typeClassName);
   }
 
-  private static <T> Optional<T> findFirstOpt(Class<T> type, Object[] args) {
-    return Optional.ofNullable(
-        type.cast(stream(args).filter(type::isInstance).findFirst().orElse(null)));
-  }
-
-  private static <T> T[] findAll(Class<T> type, Object[] args) {
-    return stream(args).filter(type::isInstance).toArray(len -> (T[]) Array.newInstance(type, len));
-  }
-
-  protected WindowSessionDelegate createWindowSessionDelegate() {
-    return new WindowSessionDelegate();
-  }
-
-  protected static WindowSessionDelegate getWindowSessionDelegate() {
-    return ((ShadowWindowManagerGlobal) Shadow.extract(WindowManagerGlobal.getInstance()))
-        .windowSessionDelegate;
+  private static WindowSessionDelegate getWindowSessionDelegate() {
+    return ((WindowSessionImpl) SystemBinders.getImplementation(IWindowSession.class)).delegate;
   }
 
   private static final class ClassParameterBuilder {

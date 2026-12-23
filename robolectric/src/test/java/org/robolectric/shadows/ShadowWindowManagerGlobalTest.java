@@ -17,13 +17,22 @@ import static org.robolectric.shadows.SystemUi.systemUiForDefaultDisplay;
 import android.app.Activity;
 import android.content.ClipData;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.util.MergedConfiguration;
+import android.view.DisplayCutout;
+import android.view.IWindow;
+import android.view.IWindowSession;
+import android.view.InsetsSourceControl;
+import android.view.InsetsState;
 import android.view.MotionEvent;
+import android.view.SurfaceControl;
 import android.view.SurfaceControlViewHost;
 import android.view.View;
 import android.view.View.DragShadowBuilder;
+import android.view.ViewRootImpl;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -43,6 +52,8 @@ import org.robolectric.annotation.GraphicsMode.Mode;
 import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadows.SystemUi.NavigationBar;
 import org.robolectric.shadows.SystemUi.StatusBar;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 @RunWith(AndroidJUnit4.class)
 @GraphicsMode(Mode.LEGACY)
@@ -282,6 +293,49 @@ public class ShadowWindowManagerGlobalTest {
             }
           });
     }
+  }
+
+  @Config(sdk = R)
+  @Test
+  public void relayout_onR_doesNotWriteInsetsToBackdropFrame() throws Exception {
+    systemUiForDefaultDisplay().setBehavior(STANDARD_STATUS_BAR, THREE_BUTTON_NAVIGATION);
+    Activity activity = buildActivity(Activity.class).setup().get();
+    ViewRootImpl root = activity.getWindow().getDecorView().getViewRootImpl();
+    Rect outContentInsets = new Rect();
+    Rect outStableInsets = new Rect();
+    Rect outBackdropFrame = new Rect();
+
+    ReflectionHelpers.callInstanceMethod(
+        IWindowSession.class,
+        ShadowWindowManagerGlobal.getWindowSession(),
+        "relayout",
+        ClassParameter.from(IWindow.class, ReflectionHelpers.getField(root, "mWindow")),
+        /* seq */ ClassParameter.from(int.class, 0),
+        ClassParameter.from(WindowManager.LayoutParams.class, activity.getWindow().getAttributes()),
+        /* requestedWidth */ ClassParameter.from(int.class, 100),
+        /* requestedHeight */ ClassParameter.from(int.class, 100),
+        /* viewVisibility */ ClassParameter.from(int.class, View.VISIBLE),
+        /* flags */ ClassParameter.from(int.class, 0),
+        /* frameNumber */ ClassParameter.from(long.class, 0L),
+        /* outFrame */ ClassParameter.from(Rect.class, new Rect()),
+        ClassParameter.from(Rect.class, outContentInsets),
+        /* outVisibleInsets */ ClassParameter.from(Rect.class, new Rect()),
+        ClassParameter.from(Rect.class, outStableInsets),
+        ClassParameter.from(Rect.class, outBackdropFrame),
+        ClassParameter.from(
+            DisplayCutout.ParcelableWrapper.class, new DisplayCutout.ParcelableWrapper()),
+        ClassParameter.from(MergedConfiguration.class, new MergedConfiguration()),
+        ClassParameter.from(SurfaceControl.class, new SurfaceControl()),
+        ClassParameter.from(InsetsState.class, new InsetsState()),
+        ClassParameter.from(InsetsSourceControl[].class, new InsetsSourceControl[20]),
+        /* outSurfaceSize */ ClassParameter.from(Point.class, new Point()),
+        /* outBlastSurfaceControl */ ClassParameter.from(
+            SurfaceControl.class, new SurfaceControl()));
+
+    int statusBarHeight = systemUiForDefaultDisplay().getStatusBar().getSize();
+    assertThat(outContentInsets.top).isEqualTo(statusBarHeight);
+    assertThat(outStableInsets.top).isEqualTo(statusBarHeight);
+    assertThat(outBackdropFrame).isEqualTo(new Rect());
   }
 
   // This sets similar properties to the androidx edgeToEdge API.

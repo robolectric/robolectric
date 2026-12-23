@@ -19,6 +19,7 @@ class RobolectricKspProcessorTest {
     priority: Int = 0,
     shadowInfos: List<ShadowInfo> = emptyList(),
     resetterInfos: List<ResetterInfo> = emptyList(),
+    systemBinderInfos: List<SystemBinderInfo> = emptyList(),
   ): String {
     val out = ByteArrayOutputStream()
     generateShadowProviderContent(
@@ -27,6 +28,7 @@ class RobolectricKspProcessorTest {
       priority,
       shadowInfos,
       resetterInfos,
+      systemBinderInfos,
       out,
     )
     return out.toString(Charsets.UTF_8)
@@ -73,6 +75,16 @@ class RobolectricKspProcessorTest {
     assertThat(content)
       .contains(
         "SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(\"java.lang.String\", \"ShadowString\"))",
+      )
+  }
+
+  @Test
+  fun systemBinder_shouldGenerateEntry() {
+    val content =
+      generate(systemBinderInfos = listOf(SystemBinderInfo("android.os.IFoo", "com.test.FooImpl")))
+    assertThat(content)
+      .contains(
+        "systemBinders.add(new AbstractMap.SimpleImmutableEntry<>(\"android.os.IFoo\", \"com.test.FooImpl\"))",
       )
   }
 

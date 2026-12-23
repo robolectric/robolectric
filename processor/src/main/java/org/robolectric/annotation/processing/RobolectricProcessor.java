@@ -28,6 +28,7 @@ import org.robolectric.annotation.processing.validator.ImplementsValidator.SdkCh
 import org.robolectric.annotation.processing.validator.RealObjectValidator;
 import org.robolectric.annotation.processing.validator.ResetterValidator;
 import org.robolectric.annotation.processing.validator.SdkStore;
+import org.robolectric.annotation.processing.validator.SystemBinderValidator;
 import org.robolectric.annotation.processing.validator.Validator;
 import org.robolectric.versioning.VersionCalculator.SdkInfo;
 
@@ -107,6 +108,8 @@ public class RobolectricProcessor extends AbstractProcessor {
     addValidator(new FilterValidator(modelBuilder, environment));
     addValidator(
         new ImplementsValidator(modelBuilder, environment, sdkCheckMode, sdkStore, allowInDev));
+    addValidator(
+        new SystemBinderValidator(modelBuilder, environment, sdkCheckMode, sdkStore, allowInDev));
     addValidator(new RealObjectValidator(modelBuilder, environment));
     addValidator(new ResetterValidator(modelBuilder, environment));
   }

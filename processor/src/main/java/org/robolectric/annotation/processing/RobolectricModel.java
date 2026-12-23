@@ -47,6 +47,9 @@ public class RobolectricModel {
   private final TreeMap<String, String> extraShadowTypes;
   private final TreeMap<String, String> extraShadowPickers;
 
+  /** Key: name of system binder class, value: name of the binder interface it implements */
+  private final TreeMap<String, String> systemBinders;
+
   /** Key: name of shadow class */
   private final TreeMap<String, ResetterInfo> resetterMap;
 
@@ -61,12 +64,14 @@ public class RobolectricModel {
       TreeMap<String, ShadowInfo> shadowTypes,
       TreeMap<String, String> extraShadowTypes,
       TreeMap<String, String> extraShadowPickers,
+      TreeMap<String, String> systemBinders,
       TreeMap<String, ResetterInfo> resetterMap,
       Map<String, DocumentedPackage> documentedPackages) {
     this.imports = new TreeSet<>(imports);
     this.shadowTypes = new TreeMap<>(shadowTypes);
     this.extraShadowTypes = new TreeMap<>(extraShadowTypes);
     this.extraShadowPickers = new TreeMap<>(extraShadowPickers);
+    this.systemBinders = new TreeMap<>(systemBinders);
     this.resetterMap = new TreeMap<>(resetterMap);
     this.documentedPackages = new TreeMap<>(documentedPackages);
   }
@@ -87,6 +92,7 @@ public class RobolectricModel {
     private final TreeMap<String, ShadowInfo> shadowTypes = newTreeMap();
     private final TreeMap<String, String> extraShadowTypes = newTreeMap();
     private final TreeMap<String, String> extraShadowPickers = newTreeMap();
+    private final TreeMap<String, String> systemBinders = newTreeMap();
     private final TreeMap<String, ResetterInfo> resetterMap = newTreeMap();
     private final Map<String, DocumentedPackage> documentedPackages = new TreeMap<>();
 
@@ -127,6 +133,11 @@ public class RobolectricModel {
 
     public void addExtraShadowPicker(String sdkClassName, TypeElement pickerTypeElement) {
       extraShadowPickers.put(sdkClassName, helpers.getBinaryName(pickerTypeElement));
+    }
+
+    public void addSystemBinder(TypeElement binderInterface, TypeElement implementation) {
+      systemBinders.put(
+          helpers.getBinaryName(implementation), helpers.getBinaryName(binderInterface));
     }
 
     public void addResetter(TypeElement shadowTypeElement, ExecutableElement elem) {
@@ -183,6 +194,7 @@ public class RobolectricModel {
           shadowTypes,
           extraShadowTypes,
           extraShadowPickers,
+          systemBinders,
           resetterMap,
           documentedPackages);
     }
@@ -319,6 +331,10 @@ public class RobolectricModel {
 
   public Map<String, String> getExtraShadowPickers() {
     return extraShadowPickers;
+  }
+
+  public Map<String, String> getSystemBinders() {
+    return systemBinders;
   }
 
   public Iterable<ShadowInfo> getVisibleShadowTypes() {

@@ -265,6 +265,23 @@ public class ShadowProviderGenerator extends Generator {
       writer.println("  }");
     }
 
+    if (!model.getSystemBinders().isEmpty()) {
+      writer.println();
+      writer.println("  @Override");
+      writer.println("  public Collection<Map.Entry<String, String>> getSystemBinders() {");
+      writer.println("    List<Map.Entry<String, String>> systemBinders = new ArrayList<>();");
+      for (Map.Entry<String, String> entry : model.getSystemBinders().entrySet()) {
+        writer.println(
+            "    systemBinders.add(new AbstractMap.SimpleImmutableEntry<>(\""
+                + entry.getValue()
+                + "\", \""
+                + entry.getKey()
+                + "\"));");
+      }
+      writer.println("    return systemBinders;");
+      writer.println("  }");
+    }
+
     writer.println('}');
   }
 }
