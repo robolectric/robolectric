@@ -221,12 +221,11 @@ public class ShadowProviderGenerator extends Generator {
     writer.println();
 
     TreeMap<String, ShadowInfo> shadowPickers = model.getShadowPickers();
-    if (!shadowPickers.isEmpty()) {
+    if (!shadowPickers.isEmpty() || !model.getExtraShadowPickers().isEmpty()) {
       writer.println(
           "  private static final Map<String, String> SHADOW_PICKER_MAP = "
               + "new HashMap<>("
-              + shadowPickers.size()
-              + model.getExtraShadowPickers().size()
+              + (shadowPickers.size() + model.getExtraShadowPickers().size())
               + ");");
       writer.println();
 
