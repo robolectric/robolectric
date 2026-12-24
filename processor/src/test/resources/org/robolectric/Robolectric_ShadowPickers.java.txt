@@ -41,7 +41,7 @@ public class Shadows implements ShadowProvider {
     };
   }
 
-  private static final Map<String, String> SHADOW_PICKER_MAP = new HashMap<>(12);
+  private static final Map<String, String> SHADOW_PICKER_MAP = new HashMap<>(3);
 
   static {
     SHADOW_PICKER_MAP.put("com.example.objects.OuterDummy$InnerDummy", "org.robolectric.annotation.processing.shadows.ShadowInnerDummyWithPicker$Picker");
