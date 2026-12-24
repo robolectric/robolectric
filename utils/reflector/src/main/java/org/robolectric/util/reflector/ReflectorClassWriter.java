@@ -3,22 +3,21 @@ package org.robolectric.util.reflector;
 import static org.objectweb.asm.Opcodes.ACC_FINAL;
 import static org.objectweb.asm.Opcodes.ACC_PRIVATE;
 import static org.objectweb.asm.Opcodes.ACC_PUBLIC;
-import static org.objectweb.asm.Opcodes.ACC_STATIC;
 import static org.objectweb.asm.Opcodes.ACC_SUPER;
-import static org.objectweb.asm.Opcodes.ACC_VOLATILE;
-import static org.objectweb.asm.Opcodes.V1_5;
+import static org.objectweb.asm.Opcodes.V11;
 
 import java.lang.annotation.Annotation;
-import java.lang.reflect.AccessibleObject;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import javax.annotation.Nullable;
 import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Label;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -29,64 +28,29 @@ import org.robolectric.util.reflector.Direct.DirectFormat;
 class ReflectorClassWriter extends ClassWriter {
 
   private static final Type OBJECT_TYPE = Type.getType(Object.class);
-  private static final Type CLASS_TYPE = Type.getType(Class.class);
-  private static final Type FIELD_TYPE = Type.getType(Field.class);
-  private static final Type METHOD_TYPE = Type.getType(Method.class);
-  private static final Type CONSTRUCTOR_TYPE = Type.getType(java.lang.reflect.Constructor.class);
-
-  private static final Type STRING_TYPE = Type.getType(String.class);
-  private static final Type STRINGBUILDER_TYPE = Type.getType(StringBuilder.class);
-
-  private static final Type THROWABLE_TYPE = Type.getType(Throwable.class);
-  private static final Type ASSERTION_ERROR_TYPE = Type.getType(AssertionError.class);
-
-  private static final Type INVOCATION_TARGET_EXCEPTION_TYPE =
-      Type.getType(InvocationTargetException.class);
-
-  private static final Type REFLECTIVE_OPERATION_EXCEPTION_TYPE =
-      Type.getType(ReflectiveOperationException.class);
-
-  private static final org.objectweb.asm.commons.Method CLASS$GET_DECLARED_FIELD =
-      findMethod(Class.class, "getDeclaredField", new Class<?>[] {String.class});
-  private static final org.objectweb.asm.commons.Method CLASS$GET_DECLARED_METHOD =
-      findMethod(Class.class, "getDeclaredMethod", new Class<?>[] {String.class, Class[].class});
-  private static final org.objectweb.asm.commons.Method CLASS$GET_DECLARED_CONSTRUCTOR =
-      findMethod(Class.class, "getDeclaredConstructor", new Class<?>[] {Class[].class});
-  private static final org.objectweb.asm.commons.Method ACCESSIBLE_OBJECT$SET_ACCESSIBLE =
-      findMethod(AccessibleObject.class, "setAccessible", new Class<?>[] {boolean.class});
-  private static final org.objectweb.asm.commons.Method FIELD$GET =
-      findMethod(Field.class, "get", new Class<?>[] {Object.class});
-  private static final org.objectweb.asm.commons.Method FIELD$SET =
-      findMethod(Field.class, "set", new Class<?>[] {Object.class, Object.class});
-  private static final org.objectweb.asm.commons.Method METHOD$INVOKE =
-      findMethod(Method.class, "invoke", new Class<?>[] {Object.class, Object[].class});
-  private static final org.objectweb.asm.commons.Method CONSTRUCTOR$NEWINSTANCE =
-      findMethod(
-          java.lang.reflect.Constructor.class, "newInstance", new Class<?>[] {Object[].class});
-  private static final org.objectweb.asm.commons.Method THROWABLE$GET_CAUSE =
-      findMethod(Throwable.class, "getCause", new Class<?>[] {});
   private static final org.objectweb.asm.commons.Method OBJECT_INIT =
       new org.objectweb.asm.commons.Method("<init>", Type.VOID_TYPE, new Type[0]);
-  private static final org.objectweb.asm.commons.Method STRINGBUILDER$APPEND =
-      findMethod(StringBuilder.class, "append", new Class<?>[] {String.class});
-  private static final org.objectweb.asm.commons.Method STRINGBUILDER$TO_STRING =
-      findMethod(StringBuilder.class, "toString", new Class<?>[] {});
-  private static final org.objectweb.asm.commons.Method CLASS$GET_CLASS_LOADER =
-      findMethod(Class.class, "getClassLoader", new Class<?>[] {});
-  private static final org.objectweb.asm.commons.Method STRING$VALUE_OF =
-      findMethod(String.class, "valueOf", new Class<?>[] {Object.class});
-  private static final org.objectweb.asm.commons.Method ASSERTION_ERROR_INIT =
-      new org.objectweb.asm.commons.Method(
-          "<init>", Type.VOID_TYPE, new Type[] {STRING_TYPE, THROWABLE_TYPE});
+
+  private static final Handle LINK_METHOD = linker("linkMethod", Class.class, MethodType.class);
+  private static final Handle LINK_CONSTRUCTOR =
+      linker("linkConstructor", Class.class, MethodType.class);
+  private static final Handle LINK_GETTER = linker("linkGetter", Class.class);
+  private static final Handle LINK_SETTER = linker("linkSetter", Class.class);
+
   private static final String TARGET_FIELD = "__target__";
 
-  private static org.objectweb.asm.commons.Method findMethod(
-      Class<?> clazz, String methodName, Class<?>[] paramTypes) {
-    try {
-      return asmMethod(clazz.getMethod(methodName, paramTypes));
-    } catch (NoSuchMethodException e) {
-      throw new AssertionError(e);
-    }
+  /** Returns a handle to a bootstrap method in {@link ReflectorLinker}. */
+  private static Handle linker(String name, Class<?>... extraParameterTypes) {
+    MethodType type =
+        MethodType.methodType(
+                CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class)
+            .appendParameterTypes(extraParameterTypes);
+    return new Handle(
+        Opcodes.H_INVOKESTATIC,
+        Type.getInternalName(ReflectorLinker.class),
+        name,
+        type.toMethodDescriptorString(),
+        /* isInterface= */ false);
   }
 
   private final Class<?> iClass;
@@ -95,11 +59,8 @@ class ReflectorClassWriter extends ClassWriter {
   private final Type targetType;
   private final boolean directModifier;
 
-  private int nextMethodNumber = 0;
-  private final Set<String> fieldRefs = new HashSet<>();
-
   ReflectorClassWriter(Class<?> iClass, Class<?> targetClass, String reflectorName) {
-    super(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+    super(ClassWriter.COMPUTE_MAXS);
 
     this.iClass = iClass;
     iType = Type.getType(iClass);
@@ -113,7 +74,7 @@ class ReflectorClassWriter extends ClassWriter {
   void write() {
     int accessModifiers = iClass.getModifiers() & Modifier.PUBLIC;
     visit(
-        V1_5,
+        V11,
         accessModifiers | ACC_SUPER | ACC_FINAL,
         reflectorType.getInternalName(),
         null,
@@ -165,14 +126,12 @@ class ReflectorClassWriter extends ClassWriter {
   private class AccessorMethodWriter extends BaseAdapter {
 
     private final String targetFieldName;
-    private final String fieldRefName;
     private final boolean isSetter;
 
     private AccessorMethodWriter(Method method, Accessor accessor) {
       super(method);
 
       targetFieldName = accessor.value();
-      this.fieldRefName = "field$" + targetFieldName;
 
       String methodName = method.getName();
       if (methodName.startsWith("get")) {
@@ -198,334 +157,40 @@ class ReflectorClassWriter extends ClassWriter {
     }
 
     void write() {
-      // write our field to hold target field reference (but just once)...
-      if (fieldRefs.add(targetFieldName)) {
-        visitField(
-            ACC_PRIVATE | ACC_STATIC | ACC_VOLATILE,
-            fieldRefName,
-            FIELD_TYPE.getDescriptor(),
-            null,
-            null);
-      }
-
-      visitCode();
-
-      if (isSetter) {
-        // pseudocode:
-        //   field_x.set(this, arg0);
-        loadFieldRef();
-        loadTarget();
-        loadArg(0);
-        Class<?> parameterType = iMethod.getParameterTypes()[0];
-        if (parameterType.isPrimitive()) {
-          box(Type.getType(parameterType));
-        }
-        invokeVirtual(FIELD_TYPE, FIELD$SET);
-        returnValue();
-      } else { // getter
-        // pseudocode:
-        //   return field_x.get(this);
-        loadFieldRef();
-        loadTarget();
-        invokeVirtual(FIELD_TYPE, FIELD$GET);
-
-        castForReturn(iMethod.getReturnType());
-        returnValue();
-      }
-
-      endMethod();
-    }
-
-    private void loadFieldRef() {
       // pseudocode:
-      //   if (field$x == null) {
-      //     field$x = targetClass.getDeclaredField(name);
-      //     field$x.setAccessible(true);
-      //   }
-      // -> field reference on stack
-      getStatic(reflectorType, fieldRefName, FIELD_TYPE);
-      dup();
-      Label haveMethodRef = newLabel();
-      ifNonNull(haveMethodRef);
-      pop();
-
-      // pseudocode:
-      //   targetClass.getDeclaredField(name);
-      push(targetType);
-      push(targetFieldName);
-      invokeVirtual(CLASS_TYPE, CLASS$GET_DECLARED_FIELD);
-
-      // pseudocode:
-      //   <field>.setAccessible(true);
-      dup();
-      push(true);
-      invokeVirtual(FIELD_TYPE, ACCESSIBLE_OBJECT$SET_ACCESSIBLE);
-
-      // pseudocode:
-      //   field$x = method;
-      dup();
-      putStatic(reflectorType, fieldRefName, FIELD_TYPE);
-      mark(haveMethodRef);
+      //   target.x = arg0; or: return target.x;
+      writeLinkedCall(isSetter ? LINK_SETTER : LINK_GETTER, targetFieldName, targetType);
     }
   }
 
   private class ConstructorMethodWriter extends BaseAdapter {
 
-    private final String constructorRefName;
-    private final Type[] targetParamTypes;
-
     private ConstructorMethodWriter(Method method) {
       super(method);
-      int myMethodNumber = nextMethodNumber++;
-      this.constructorRefName = "constructor" + myMethodNumber;
-      this.targetParamTypes = resolveParamTypes(iMethod);
     }
 
     void write() {
-      // write field to hold method reference...
-      visitField(
-          ACC_PRIVATE | ACC_STATIC | ACC_VOLATILE,
-          constructorRefName,
-          CONSTRUCTOR_TYPE.getDescriptor(),
-          null,
-          null);
-
-      visitCode();
-
       // pseudocode:
-      //   try {
-      //     return constructorN.newInstance(*args);
-      //   } catch (InvocationTargetException e) {
-      //     throw e.getCause();
-      //   } catch (ReflectiveOperationException e) {
-      //     throw new AssertionError("Error invoking reflector method in ClassLoader " +
-      // Instrumentation.class.getClassLoader(), e);
-      //   }
-      Label tryStart = new Label();
-      Label tryEnd = new Label();
-      Label handleInvocationTargetException = new Label();
-      visitTryCatchBlock(
-          tryStart,
-          tryEnd,
-          handleInvocationTargetException,
-          INVOCATION_TARGET_EXCEPTION_TYPE.getInternalName());
-      Label handleReflectiveOperationException = new Label();
-      visitTryCatchBlock(
-          tryStart,
-          tryEnd,
-          handleReflectiveOperationException,
-          REFLECTIVE_OPERATION_EXCEPTION_TYPE.getInternalName());
-
-      mark(tryStart);
-      loadOriginalConstructorRef();
-      loadArgArray();
-      invokeVirtual(CONSTRUCTOR_TYPE, CONSTRUCTOR$NEWINSTANCE);
-      mark(tryEnd);
-
-      castForReturn(iMethod.getReturnType());
-      returnValue();
-
-      mark(handleInvocationTargetException);
-
-      int exceptionLocalVar = newLocal(THROWABLE_TYPE);
-      storeLocal(exceptionLocalVar);
-      loadLocal(exceptionLocalVar);
-      invokeVirtual(THROWABLE_TYPE, THROWABLE$GET_CAUSE);
-      throwException();
-      mark(handleReflectiveOperationException);
-      exceptionLocalVar = newLocal(REFLECTIVE_OPERATION_EXCEPTION_TYPE);
-      storeLocal(exceptionLocalVar);
-      newInstance(STRINGBUILDER_TYPE);
-      dup();
-      invokeConstructor(STRINGBUILDER_TYPE, OBJECT_INIT);
-      push("Error invoking reflector method in ClassLoader ");
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$APPEND);
-      push(targetType);
-      invokeVirtual(CLASS_TYPE, CLASS$GET_CLASS_LOADER);
-      invokeStatic(STRING_TYPE, STRING$VALUE_OF);
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$APPEND);
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$TO_STRING);
-      int messageLocalVar = newLocal(STRING_TYPE);
-      storeLocal(messageLocalVar);
-      newInstance(ASSERTION_ERROR_TYPE);
-      dup();
-      loadLocal(messageLocalVar);
-      loadLocal(exceptionLocalVar);
-      invokeConstructor(ASSERTION_ERROR_TYPE, ASSERTION_ERROR_INIT);
-      throwException();
-
-      endMethod();
+      //   return new Target(*args);
+      writeLinkedCall(LINK_CONSTRUCTOR, iMethod.getName(), targetType, resolveParamTypes(iMethod));
     }
 
-    private void loadOriginalConstructorRef() {
-      // pseudocode:
-      //   if (constructorN == null) {
-      //     constructorN = targetClass.getDeclaredConstructor(paramTypes);
-      //     constructorN.setAccessible(true);
-      //   }
-      // -> constructor reference on stack
-      getStatic(reflectorType, constructorRefName, CONSTRUCTOR_TYPE);
-      dup();
-      Label haveConstructorRef = newLabel();
-      ifNonNull(haveConstructorRef);
-      pop();
-
-      // pseudocode:
-      //   targetClass.getDeclaredConstructor(paramTypes);
-      push(targetType);
-      Type[] paramTypes = targetParamTypes;
-      push(paramTypes.length);
-      newArray(CLASS_TYPE);
-      for (int i = 0; i < paramTypes.length; i++) {
-        dup();
-        push(i);
-        push(paramTypes[i]);
-        arrayStore(CLASS_TYPE);
-      }
-      invokeVirtual(CLASS_TYPE, CLASS$GET_DECLARED_CONSTRUCTOR);
-
-      // pseudocode:
-      //   <constructor>.setAccessible(true);
-      dup();
-      push(true);
-      invokeVirtual(CONSTRUCTOR_TYPE, ACCESSIBLE_OBJECT$SET_ACCESSIBLE);
-
-      // pseudocode:
-      //   constructorN = constructor;
-      dup();
-      putStatic(reflectorType, constructorRefName, CONSTRUCTOR_TYPE);
-      mark(haveConstructorRef);
+    @Override
+    boolean hasTarget() {
+      return false;
     }
   }
 
   private class ReflectorMethodWriter extends BaseAdapter {
 
-    private final String methodRefName;
-    private final Type[] targetParamTypes;
-
     private ReflectorMethodWriter(Method method) {
       super(method);
-      int myMethodNumber = nextMethodNumber++;
-      this.methodRefName = "method" + myMethodNumber;
-      this.targetParamTypes = resolveParamTypes(iMethod);
     }
 
     void write() {
-      // write field to hold method reference...
-      visitField(
-          ACC_PRIVATE | ACC_STATIC | ACC_VOLATILE,
-          methodRefName,
-          METHOD_TYPE.getDescriptor(),
-          null,
-          null);
-
-      visitCode();
-
       // pseudocode:
-      //   try {
-      //     return methodN.invoke(this, *args);
-      //   } catch (InvocationTargetException e) {
-      //     throw e.getCause();
-      //   } catch (ReflectiveOperationException e) {
-      //     throw new AssertionError("Error invoking reflector method in ClassLoader " +
-      // Instrumentation.class.getClassLoader(), e);
-      //   }
-      Label tryStart = new Label();
-      Label tryEnd = new Label();
-      Label handleInvocationTargetException = new Label();
-      visitTryCatchBlock(
-          tryStart,
-          tryEnd,
-          handleInvocationTargetException,
-          INVOCATION_TARGET_EXCEPTION_TYPE.getInternalName());
-      Label handleReflectiveOperationException = new Label();
-      visitTryCatchBlock(
-          tryStart,
-          tryEnd,
-          handleReflectiveOperationException,
-          REFLECTIVE_OPERATION_EXCEPTION_TYPE.getInternalName());
-
-      mark(tryStart);
-      loadOriginalMethodRef();
-      loadTarget();
-      loadArgArray();
-      invokeVirtual(METHOD_TYPE, METHOD$INVOKE);
-      mark(tryEnd);
-
-      castForReturn(iMethod.getReturnType());
-      returnValue();
-
-      mark(handleInvocationTargetException);
-
-      int exceptionLocalVar = newLocal(THROWABLE_TYPE);
-      storeLocal(exceptionLocalVar);
-      loadLocal(exceptionLocalVar);
-      invokeVirtual(THROWABLE_TYPE, THROWABLE$GET_CAUSE);
-      throwException();
-      mark(handleReflectiveOperationException);
-      exceptionLocalVar = newLocal(REFLECTIVE_OPERATION_EXCEPTION_TYPE);
-      storeLocal(exceptionLocalVar);
-      newInstance(STRINGBUILDER_TYPE);
-      dup();
-      invokeConstructor(STRINGBUILDER_TYPE, OBJECT_INIT);
-      push("Error invoking reflector method in ClassLoader ");
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$APPEND);
-      push(targetType);
-      invokeVirtual(CLASS_TYPE, CLASS$GET_CLASS_LOADER);
-      invokeStatic(STRING_TYPE, STRING$VALUE_OF);
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$APPEND);
-      invokeVirtual(STRINGBUILDER_TYPE, STRINGBUILDER$TO_STRING);
-      int messageLocalVar = newLocal(STRING_TYPE);
-      storeLocal(messageLocalVar);
-      newInstance(ASSERTION_ERROR_TYPE);
-      dup();
-      loadLocal(messageLocalVar);
-      loadLocal(exceptionLocalVar);
-      invokeConstructor(ASSERTION_ERROR_TYPE, ASSERTION_ERROR_INIT);
-      throwException();
-
-      endMethod();
-    }
-
-    private void loadOriginalMethodRef() {
-      // pseudocode:
-      //   if (methodN == null) {
-      //     methodN = targetClass.getDeclaredMethod(name, paramTypes);
-      //     methodN.setAccessible(true);
-      //   }
-      // -> method reference on stack
-      getStatic(reflectorType, methodRefName, METHOD_TYPE);
-      dup();
-      Label haveMethodRef = newLabel();
-      ifNonNull(haveMethodRef);
-      pop();
-
-      // pseudocode:
-      //   targetClass.getDeclaredMethod(name, paramTypes);
-      push(targetType);
-      push(getMethodName());
-      Type[] paramTypes = targetParamTypes;
-      push(paramTypes.length);
-      newArray(CLASS_TYPE);
-      for (int i = 0; i < paramTypes.length; i++) {
-        dup();
-        push(i);
-        push(paramTypes[i]);
-        arrayStore(CLASS_TYPE);
-      }
-      invokeVirtual(CLASS_TYPE, CLASS$GET_DECLARED_METHOD);
-
-      // pseudocode:
-      //   <method>.setAccessible(true);
-      dup();
-      push(true);
-      invokeVirtual(METHOD_TYPE, ACCESSIBLE_OBJECT$SET_ACCESSIBLE);
-
-      // pseudocode:
-      //   methodN = method;
-      dup();
-      putStatic(reflectorType, methodRefName, METHOD_TYPE);
-      mark(haveMethodRef);
+      //   return target.method(*args);
+      writeLinkedCall(LINK_METHOD, getMethodName(), targetType, resolveParamTypes(iMethod));
     }
   }
 
@@ -542,10 +207,6 @@ class ReflectorClassWriter extends ClassWriter {
 
   private Type asType(String reflectorName) {
     return Type.getType("L" + reflectorName.replace('.', '/') + ";");
-  }
-
-  private static org.objectweb.asm.commons.Method asmMethod(Method method) {
-    return org.objectweb.asm.commons.Method.getMethod(method);
   }
 
   /** Hide ugly constructor chaining. */
@@ -580,21 +241,33 @@ class ReflectorClassWriter extends ClassWriter {
       this.iMethod = method;
     }
 
-    void loadTarget() {
-      if (isAnnotatedStatic()) {
-        loadNull();
-      } else {
+    /**
+     * Writes a method that passes the target, if there is one, and its arguments to an
+     * invokedynamic call. The first call links it to the member called {@code name}, after which
+     * the JIT can inline it.
+     */
+    void writeLinkedCall(Handle linker, String name, Object... linkerArgs) {
+      visitCode();
+      List<Type> argumentTypes = new ArrayList<>();
+      if (hasTarget()) {
         loadThis();
         getField(reflectorType, TARGET_FIELD, targetType);
+        // The target's class may not be accessible to the reflector, so don't name it here.
+        argumentTypes.add(OBJECT_TYPE);
       }
+      loadArgs();
+      Collections.addAll(argumentTypes, Type.getArgumentTypes(iMethod));
+      invokeDynamic(
+          name,
+          Type.getMethodDescriptor(Type.getReturnType(iMethod), argumentTypes.toArray(new Type[0])),
+          linker,
+          linkerArgs);
+      returnValue();
+      endMethod();
     }
 
-    void castForReturn(Class<?> returnType) {
-      if (returnType.isPrimitive()) {
-        unbox(Type.getType(returnType));
-      } else {
-        checkCast(Type.getType(returnType));
-      }
+    boolean hasTarget() {
+      return !iMethod.isAnnotationPresent(Static.class);
     }
 
     String getMethodName() {
@@ -617,15 +290,8 @@ class ReflectorClassWriter extends ClassWriter {
       return methodName;
     }
 
-    boolean isAnnotatedStatic() {
-      return iMethod.isAnnotationPresent(Static.class);
-    }
-
-    void loadNull() {
-      visitInsn(Opcodes.ACONST_NULL);
-    }
-
-    protected Type[] resolveParamTypes(Method iMethod) {
+    /** Returns a method type with the parameters of the member that {@code iMethod} calls. */
+    Type resolveParamTypes(Method iMethod) {
       Class<?>[] iParamTypes = iMethod.getParameterTypes();
       Annotation[][] paramAnnotations = iMethod.getParameterAnnotations();
 
@@ -637,7 +303,7 @@ class ReflectorClassWriter extends ClassWriter {
         }
         targetParamTypes[i] = Type.getType(paramType);
       }
-      return targetParamTypes;
+      return Type.getMethodType(Type.VOID_TYPE, targetParamTypes);
     }
 
     @Nullable
