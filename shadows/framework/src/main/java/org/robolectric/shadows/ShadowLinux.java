@@ -13,6 +13,7 @@ import com.google.common.collect.ImmutableMap;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
@@ -353,6 +354,52 @@ public class ShadowLinux {
 
   private static int getFdInt(FileDescriptor fd) {
     return reflector(FileDescriptorReflector.class, fd).getFd();
+  }
+
+  /** Called by the framework's {@code write} methods, with a byte array or a direct ByteBuffer. */
+  @Implementation
+  protected int writeBytes(FileDescriptor fd, Object buffer, int offset, int byteCount)
+      throws ErrnoException, InterruptedIOException {
+    try {
+      return writableChannel("write", fd).write(slice(buffer, offset, byteCount));
+    } catch (AsynchronousCloseException e) {
+      throw new InterruptedIOException(e.getMessage());
+    } catch (IOException e) {
+      throw new ErrnoException("write", OsConstants.EIO, e);
+    }
+  }
+
+  /** Called by the framework's {@code pwrite} methods, with a byte array or a direct ByteBuffer. */
+  @Implementation
+  protected int pwriteBytes(
+      FileDescriptor fd, Object buffer, int bufferOffset, int byteCount, long offset)
+      throws ErrnoException, InterruptedIOException {
+    try {
+      return writableChannel("pwrite", fd).write(slice(buffer, bufferOffset, byteCount), offset);
+    } catch (AsynchronousCloseException e) {
+      throw new InterruptedIOException(e.getMessage());
+    } catch (IOException e) {
+      throw new ErrnoException("pwrite", OsConstants.EIO, e);
+    }
+  }
+
+  private static FileChannel writableChannel(String functionName, FileDescriptor fd)
+      throws ErrnoException {
+    if (!fd.valid()) {
+      throw new ErrnoException(functionName, OsConstants.EBADF);
+    }
+    // As in pread, the stream is not closed, because that would close the file descriptor.
+    return new FileOutputStream(fd).getChannel();
+  }
+
+  private static ByteBuffer slice(Object buffer, int offset, int byteCount) {
+    ByteBuffer bytes =
+        buffer instanceof byte[]
+            ? ByteBuffer.wrap((byte[]) buffer)
+            : ((ByteBuffer) buffer).duplicate();
+    bytes.limit(offset + byteCount);
+    bytes.position(offset);
+    return bytes;
   }
 
   private static String modeToString(int mode) {
