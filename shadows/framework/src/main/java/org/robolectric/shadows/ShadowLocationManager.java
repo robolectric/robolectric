@@ -47,9 +47,12 @@ import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -59,6 +62,8 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.ClassName;
+import org.robolectric.annotation.Filter;
+import org.robolectric.annotation.Filter.Order;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -289,6 +294,10 @@ public class ShadowLocationManager {
   @GuardedBy("providers")
   private final HashSet<ProviderEntry> providers = new HashSet<>();
 
+  /** What each test provider replaced, by name; empty if there was no such provider. */
+  @GuardedBy("providers")
+  private final Map<String, Optional<ReplacedProvider>> testProviders = new HashMap<>();
+
   @GuardedBy("gpsStatusListeners")
   private final HashSet<GpsStatus.Listener> gpsStatusListeners = new HashSet<>();
 
@@ -490,6 +499,129 @@ public class ShadowLocationManager {
 
     ProviderEntry entry = getProviderEntry(provider);
     return entry != null && entry.isEnabled();
+  }
+
+  /**
+   * Adds a test provider, disabled as on a device, once the framework has checked the arguments.
+   */
+  @Filter(order = Order.AFTER, maxSdk = VERSION_CODES.R)
+  protected void addTestProvider(
+      String name,
+      boolean requiresNetwork,
+      boolean requiresSatellite,
+      boolean requiresCell,
+      boolean hasMonetaryCost,
+      boolean supportsAltitude,
+      boolean supportsSpeed,
+      boolean supportsBearing,
+      int powerRequirement,
+      int accuracy) {
+    addTestProviderInternal(
+        name,
+        new ProviderProperties(
+            requiresNetwork,
+            requiresSatellite,
+            requiresCell,
+            hasMonetaryCost,
+            supportsAltitude,
+            supportsSpeed,
+            supportsBearing,
+            powerRequirement,
+            accuracy));
+  }
+
+  /** As above. The framework's other overloads call this one. */
+  @Filter(order = Order.AFTER, minSdk = VERSION_CODES.S)
+  protected void addTestProvider(
+      String provider,
+      @ClassName("android.location.provider.ProviderProperties") Object properties,
+      Set<String> extraAttributionTags) {
+    addTestProviderInternal(
+        provider,
+        new ProviderProperties((android.location.provider.ProviderProperties) properties));
+  }
+
+  private void addTestProviderInternal(String name, ProviderProperties properties) {
+    ProviderEntry entry;
+    synchronized (providers) {
+      if (!testProviders.containsKey(name)) {
+        testProviders.put(
+            name, Optional.ofNullable(getProviderEntry(name)).map(ReplacedProvider::new));
+      }
+      entry = getOrCreateProviderEntry(name);
+    }
+    entry.setProperties(properties);
+    entry.setEnabled(false);
+  }
+
+  /** Removes a test provider, and restores the provider it replaced, if any. */
+  @Filter(order = Order.AFTER)
+  protected void removeTestProvider(String provider) {
+    Optional<ReplacedProvider> replaced;
+    synchronized (providers) {
+      replaced = testProviders.remove(provider);
+      if (replaced == null) {
+        return;
+      }
+      if (!replaced.isPresent()) {
+        removeProviderEntry(provider);
+        return;
+      }
+    }
+    replaced.get().restore();
+  }
+
+  /** Enables or disables a test provider. */
+  @Filter(order = Order.AFTER)
+  protected void setTestProviderEnabled(String provider, boolean enabled) {
+    getTestProviderEntry(provider).setEnabled(enabled);
+  }
+
+  /**
+   * Delivers a location, marked as mock, as {@link #simulateLocation(String, Location...)} does,
+   * except that a disabled provider ignores it.
+   */
+  @Filter(order = Order.AFTER)
+  protected void setTestProviderLocation(String provider, Location location) {
+    ProviderEntry entry = getTestProviderEntry(provider);
+    if (!isProviderEnabled(provider)) {
+      return;
+    }
+    Location mockLocation = new Location(location);
+    mockLocation.setIsFromMockProvider(true);
+    simulateLocation(entry.getName(), mockLocation);
+  }
+
+  private ProviderEntry getTestProviderEntry(String name) {
+    synchronized (providers) {
+      ProviderEntry entry = testProviders.containsKey(name) ? getProviderEntry(name) : null;
+      if (entry == null) {
+        throw new IllegalArgumentException(name + " provider is not a test provider");
+      }
+      return entry;
+    }
+  }
+
+  /** The state of a provider when a test provider replaced it. */
+  private static final class ReplacedProvider {
+    private final ProviderEntry entry;
+    @Nullable private final ProviderProperties properties;
+    private final boolean enabled;
+
+    ReplacedProvider(ProviderEntry entry) {
+      this.entry = entry;
+      this.properties = entry.getProperties();
+      this.enabled = entry.isEnabled();
+    }
+
+    void restore() {
+      entry.setProperties(properties);
+      entry.setEnabled(enabled);
+      Location lastLocation = entry.getLastLocation();
+      if (lastLocation != null && lastLocation.isFromMockProvider()) {
+        entry.setLastLocation(null);
+      }
+    }
   }
 
   /** Completely removes a provider. */
