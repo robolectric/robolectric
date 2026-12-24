@@ -4,7 +4,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,8 +36,9 @@ public class Reflector {
 
   private static final boolean DEBUG = false;
   private static final AtomicInteger COUNTER = new AtomicInteger();
-  private static final Map<Class<?>, Constructor<?>> cache = new ConcurrentHashMap<>();
-  private static final Map<Class<?>, Object> staticReflectorCache = new ConcurrentHashMap<>();
+
+  /** A reflector without a target for each interface, which also creates the ones with targets. */
+  private static final Map<Class<?>, ReflectorFactory> reflectors = new ConcurrentHashMap<>();
 
   /**
    * Returns an object which provides accessors for invoking otherwise inaccessible static methods
@@ -58,34 +58,24 @@ public class Reflector {
    * @param target the target object
    */
   public static <T> T reflector(Class<T> iClass, Object target) {
-    if (target == null && staticReflectorCache.containsKey(iClass)) {
-      return (T) staticReflectorCache.get(iClass);
+    ReflectorFactory reflector = reflectors.get(iClass);
+    if (reflector == null) {
+      reflector = createReflectorWithoutTarget(iClass);
+      reflectors.put(iClass, reflector);
     }
+    return (T) (target == null ? reflector : reflector.createReflector(target));
+  }
 
-    Constructor<? extends T> ctor = (Constructor<? extends T>) cache.get(iClass);
+  private static ReflectorFactory createReflectorWithoutTarget(Class<?> iClass) {
+    Class<?> targetClass = determineTargetClass(iClass);
+    Class<?> reflectorClass =
+        PerfStatsCollector.getInstance()
+            .measure("createReflectorClass", () -> createReflectorClass(iClass, targetClass));
     try {
-      if (ctor == null) {
-        Class<?> targetClass = determineTargetClass(iClass);
-        Class<? extends T> reflectorClass =
-            PerfStatsCollector.getInstance()
-                .measure(
-                    "createReflectorClass",
-                    () -> Reflector.<T>createReflectorClass(iClass, targetClass));
-        ctor = reflectorClass.getConstructor(targetClass);
-        ctor.setAccessible(true);
-        cache.put(iClass, ctor);
-      }
-
-      T instance = ctor.newInstance(target);
-      if (target == null) {
-        staticReflectorCache.put(iClass, instance);
-      }
-      return instance;
-
-    } catch (NoSuchMethodException
-        | InstantiationException
-        | IllegalAccessException
-        | InvocationTargetException e) {
+      Constructor<?> constructor = reflectorClass.getConstructor(targetClass);
+      constructor.setAccessible(true);
+      return (ReflectorFactory) constructor.newInstance((Object) null);
+    } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }
   }
