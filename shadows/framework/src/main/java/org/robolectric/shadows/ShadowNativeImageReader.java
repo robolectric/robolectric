@@ -134,6 +134,17 @@ public class ShadowNativeImageReader {
     return natives.nativeImageSetup(i);
   }
 
+  /**
+   * Returns null: there is never a newer image than the one just acquired. The host's native reader
+   * keeps only the last frame drawn, and returns it on every acquire instead of reporting that no
+   * buffer is available, so {@link ImageReader#acquireLatestImage()}, which calls this until it
+   * returns null, never ended.
+   */
+  @Implementation
+  protected Image acquireNextImageNoThrowISE() {
+    return null;
+  }
+
   /** We use a class initializer to allow the native code to cache some field offsets. */
   @Implementation(maxSdk = UPSIDE_DOWN_CAKE)
   protected static void nativeClassInit() {

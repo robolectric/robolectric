@@ -120,6 +120,24 @@ public class ShadowNativeImageReaderTest {
     }
   }
 
+  @Test(timeout = 10_000)
+  public void imageReader_acquireLatestImage_returnsTheLastFrame() {
+    try (ImageReader reader = ImageReader.newInstance(2, 2, PixelFormat.RGBA_8888, 3)) {
+      Surface surface = reader.getSurface();
+      for (int color : new int[] {Color.RED, Color.BLUE}) {
+        Canvas canvas = surface.lockHardwareCanvas();
+        canvas.drawColor(color);
+        surface.unlockCanvasAndPost(canvas);
+      }
+
+      try (Image image = reader.acquireLatestImage()) {
+        ByteBuffer pixels = image.getPlanes()[0].getBuffer();
+        assertThat(pixels.get(0) & 0xff).isEqualTo(0);
+        assertThat(pixels.get(2) & 0xff).isEqualTo(255);
+      }
+    }
+  }
+
   @Test
   public void imageReader_rawCopyPreservesPixelsAndPublicPlanes() {
     try (ImageReader reader = ImageReader.newInstance(2, 2, PixelFormat.RGBA_8888, 1)) {
