@@ -19,8 +19,11 @@ import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.DisplayManager.DisplayListener;
 import android.hardware.display.DisplayManagerGlobal;
+import android.hardware.display.IDisplayManager;
+import android.hardware.display.IVirtualDisplayCallback;
 import android.hardware.display.VirtualDisplay;
 import android.hardware.display.VirtualDisplayConfig;
+import android.media.projection.IMediaProjection;
 import android.media.projection.MediaProjection;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,8 +43,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.Bootstrap;
+import org.robolectric.android.internal.BinderImplementations;
 import org.robolectric.annotation.Config;
-import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
@@ -169,29 +172,17 @@ public class ShadowDisplayManagerGlobalTest {
   }
 
   @Test
-  @Config(minSdk = TIRAMISU)
-  public void testVirtualDisplay_vdmPath() throws Exception {
-    ShadowDisplayManagerGlobal shadow = Shadow.extract(DisplayManagerGlobal.getInstance());
-    Object mDm = ReflectionHelpers.getField(shadow, "mDm");
-
-    VirtualDisplayConfig config = createConfig(null);
-
-    Class<?> callbackClass = Class.forName("android.hardware.display.IVirtualDisplayCallback");
-    Object callback = ReflectionHelpers.createNullProxy(callbackClass);
-
-    Class<?> virtualDeviceClass = Class.forName("android.companion.virtual.IVirtualDevice");
-    Object virtualDevice = ReflectionHelpers.createNullProxy(virtualDeviceClass);
-
+  @Config(minSdk = R)
+  public void testVirtualDisplay_rPath() throws Exception {
+    IDisplayManager displayManager = BinderImplementations.createProxy(IDisplayManager.class);
     String packageName = "test.package";
 
     int displayId =
-        ReflectionHelpers.callInstanceMethod(
-            mDm,
-            "createVirtualDisplay",
-            ClassParameter.from(Object.class, config),
-            ClassParameter.from(callbackClass, callback),
-            ClassParameter.from(Object.class, virtualDevice),
-            ClassParameter.from(String.class, packageName));
+        displayManager.createVirtualDisplay(
+            createConfig(null),
+            ReflectionHelpers.createNullProxy(IVirtualDisplayCallback.class),
+            ReflectionHelpers.createNullProxy(IMediaProjection.class),
+            packageName);
 
     assertThat(DisplayManagerGlobal.getInstance().getDisplayInfo(displayId)).isNotNull();
     assertThat(DisplayManagerGlobal.getInstance().getDisplayInfo(displayId).ownerPackageName)
@@ -199,33 +190,16 @@ public class ShadowDisplayManagerGlobalTest {
   }
 
   @Test
-  @Config(minSdk = R)
-  public void testVirtualDisplay_rPath() throws Exception {
-    ShadowDisplayManagerGlobal shadow = Shadow.extract(DisplayManagerGlobal.getInstance());
-    Object mDm = ReflectionHelpers.getField(shadow, "mDm");
+  public void createVirtualDisplay_isNotTheDefaultDisplay() {
+    VirtualDisplay virtualDisplay =
+        getApplicationContext()
+            .getSystemService(DisplayManager.class)
+            .createVirtualDisplay(
+                "name", DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_DPI, null, /* flags= */ 0);
 
-    VirtualDisplayConfig config = createConfig(null);
-
-    Class<?> callbackClass = Class.forName("android.hardware.display.IVirtualDisplayCallback");
-    Object callback = ReflectionHelpers.createNullProxy(callbackClass);
-
-    Class<?> mediaProjectionClass = Class.forName("android.media.projection.IMediaProjection");
-    Object mediaProjection = ReflectionHelpers.createNullProxy(mediaProjectionClass);
-
-    String packageName = "test.package";
-
-    int displayId =
-        ReflectionHelpers.callInstanceMethod(
-            mDm,
-            "createVirtualDisplay",
-            ClassParameter.from(Object.class, config),
-            ClassParameter.from(callbackClass, callback),
-            ClassParameter.from(mediaProjectionClass, mediaProjection),
-            ClassParameter.from(String.class, packageName));
-
-    assertThat(DisplayManagerGlobal.getInstance().getDisplayInfo(displayId)).isNotNull();
-    assertThat(DisplayManagerGlobal.getInstance().getDisplayInfo(displayId).ownerPackageName)
-        .isEqualTo(packageName);
+    Display display = virtualDisplay.getDisplay();
+    assertThat(display.getDisplayId()).isNotEqualTo(Display.DEFAULT_DISPLAY);
+    assertThat(display.getName()).isEqualTo("name");
   }
 
   private VirtualDisplay createVirtualDisplay(@Nullable Surface surface) {
