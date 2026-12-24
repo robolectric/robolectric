@@ -120,9 +120,9 @@ public class ShadowMapTest {
   public void builtinShadowsForSameClass_differentSdkVersions() {
     ImmutableMultimap<String, String> builtinShadows =
         ImmutableMultimap.of(
-            Activity.class.getCanonicalName(),
+            Activity.class.getName(),
             ShadowActivity29.class.getName(),
-            Activity.class.getCanonicalName(),
+            Activity.class.getName(),
             ShadowActivity30.class.getName());
     ImmutableList<ShadowProvider> shadowProviders =
         ImmutableList.of(
@@ -170,7 +170,7 @@ public class ShadowMapTest {
               public ImmutableList<Map.Entry<String, String>> getShadows() {
                 return ImmutableList.of(
                     new SimpleEntry<>(
-                        Activity.class.getCanonicalName(),
+                        Activity.class.getName(),
                         ShadowActivityWithNullReturningPicker.class.getName()));
               }
 

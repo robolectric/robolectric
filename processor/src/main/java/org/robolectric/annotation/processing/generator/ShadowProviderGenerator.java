@@ -101,10 +101,9 @@ public class ShadowProviderGenerator {
     writer.println("  static {");
     for (ShadowInfo shadow : shadows) {
       if (shadow.pickerBinaryName() == null) {
-        // ShadowMap looks up SHADOWS by canonical name, and SHADOW_PICKER_MAP by binary name.
         writer.printf(
             "    SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(\"%s\", \"%s\"));%n",
-            shadow.actualName(), shadow.shadowBinaryName());
+            shadow.actualBinaryName(), shadow.shadowBinaryName());
       }
     }
     writer.println("  }");

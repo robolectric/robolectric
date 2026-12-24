@@ -21,6 +21,7 @@ public interface ShadowProvider {
 
   /**
    * Return a collection of Map.Entry objects representing the mapping of class name to shadow name.
+   * Both are binary names, such as {@code Outer$Inner}.
    *
    * <p>This is a multimap instead of a regular map in order to support, for instance, multiple
    * shadows per class that only differ by SDK level.
