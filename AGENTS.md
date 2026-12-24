@@ -37,7 +37,7 @@ builds with Gradle.
 
 - Use `./gradlew` with network access; offline builds fail unless every
   dependency is cached.
-- CI uses the JDK version in `.github/.java-version`.
+- CI uses the JDK distribution and version in `.github/.tool-versions`.
 - Set `SKIP_ERRORPRONE=true` (and optionally `SKIP_JAVADOC=true`) for faster
   builds, as CI does.
 - Run the smallest set of tests that covers the change:
