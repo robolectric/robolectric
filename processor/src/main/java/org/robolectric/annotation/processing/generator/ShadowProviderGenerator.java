@@ -96,7 +96,8 @@ public class ShadowProviderGenerator extends Generator {
 
     for (Map.Entry<String, String> entry : model.getExtraShadowTypes().entrySet()) {
       final String shadow = entry.getKey();
-      final String actual = entry.getValue();
+      // SHADOWS uses canonical names for keys, but SHADOW_PICKER_MAP uses binary names.
+      final String actual = entry.getValue().replace('$', '.');
       writer.println(
           "    SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(\""
               + actual
