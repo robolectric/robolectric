@@ -1,4 +1,3 @@
-import org.gradle.internal.jvm.Jvm
 import org.robolectric.gradle.AndroidSdk
 
 plugins {
@@ -55,11 +54,7 @@ dependencies {
   api(libs.asm)
   api(libs.asm.util)
   api(libs.guava)
-  api(libs.gson)
   implementation(libs.auto.common)
-
-  val toolsJar: File? = Jvm.current().getToolsJar()
-  toolsJar?.let { implementation(files(it)) }
 
   testImplementation(libs.junit4)
   testImplementation(libs.mockito)

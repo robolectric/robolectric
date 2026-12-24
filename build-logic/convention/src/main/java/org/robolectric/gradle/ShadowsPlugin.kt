@@ -8,13 +8,11 @@ import java.io.File
 import java.util.jar.JarFile
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.file.Directory
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.compile.JavaCompile
@@ -48,7 +46,6 @@ class ShadowsPlugin : Plugin<Project> {
     project.tasks.named<JavaCompile>("compileJava").configure {
       options.generatedSourceOutputDirectory.set(generatedSrcDir)
 
-      val jsonDocsDir = project.layout.buildDirectory.dir("docs/json")
       val sdksFile =
         project.layout.file(
           project.project(":processor").tasks.named("generateSdksFile").map {
@@ -60,7 +57,6 @@ class ShadowsPlugin : Plugin<Project> {
         ShadowPluginCompilerArgumentProvider(
           packageName = shadows.packageName,
           sdkCheckMode = shadows.sdkCheckMode,
-          jsonDocsDir = jsonDocsDir,
           sdksFile = sdksFile,
         ),
       )
@@ -112,15 +108,12 @@ class ShadowsPlugin : Plugin<Project> {
   private class ShadowPluginCompilerArgumentProvider(
     @get:Input private val packageName: Provider<String>,
     @get:Input private val sdkCheckMode: Provider<String>,
-    @get:OutputDirectory private val jsonDocsDir: Provider<Directory>,
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
     private val sdksFile: Provider<RegularFile>,
   ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> {
       return listOf(
-        "-Aorg.robolectric.annotation.processing.jsonDocsEnabled=true",
-        "-Aorg.robolectric.annotation.processing.jsonDocsDir=${jsonDocsDir.get().asFile}",
         "-Aorg.robolectric.annotation.processing.shadowPackage=${packageName.get()}",
         "-Aorg.robolectric.annotation.processing.sdkCheckMode=${sdkCheckMode.get()}",
         "-Aorg.robolectric.annotation.processing.sdks=${sdksFile.get().asFile}",

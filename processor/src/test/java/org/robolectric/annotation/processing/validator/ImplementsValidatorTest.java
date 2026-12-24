@@ -1,7 +1,6 @@
 package org.robolectric.annotation.processing.validator;
 
 import static com.google.common.truth.Truth.assertAbout;
-import static com.google.common.truth.Truth.assertThat;
 import static org.robolectric.annotation.processing.validator.SingleClassSubject.singleClass;
 
 import com.example.objects.Dummy;
@@ -11,7 +10,6 @@ import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
-import org.robolectric.annotation.processing.DocumentedMethod;
 import org.robolectric.annotation.processing.Utils;
 import org.robolectric.versioning.VersionCalculator.SdkInfo;
 
@@ -120,16 +118,6 @@ public class ImplementsValidatorTest {
         .and()
         .withErrorContaining("Shadow methods must be annotated @Implementation")
         .onLine(10);
-  }
-
-  @Test
-  public void javadocMarkdownFormatting() throws Exception {
-    DocumentedMethod documentedMethod = new DocumentedMethod("name");
-    documentedMethod.setDocumentation(
-        " First sentence.\n \n Second sentence.\n \n ASCII art:\n   *  *  *\n @return null\n");
-
-    assertThat(documentedMethod.getDocumentation())
-        .isEqualTo("First sentence.\n\nSecond sentence.\n\nASCII art:\n  *  *  *\n@return null\n");
   }
 
   @Test

@@ -50,25 +50,17 @@ public class RobolectricModel {
   /** Key: name of shadow class */
   private final TreeMap<String, ResetterInfo> resetterMap;
 
-  private final TreeMap<String, DocumentedPackage> documentedPackages;
-
-  public Collection<DocumentedPackage> getDocumentedPackages() {
-    return documentedPackages.values();
-  }
-
   public RobolectricModel(
       TreeSet<String> imports,
       TreeMap<String, ShadowInfo> shadowTypes,
       TreeMap<String, String> extraShadowTypes,
       TreeMap<String, String> extraShadowPickers,
-      TreeMap<String, ResetterInfo> resetterMap,
-      Map<String, DocumentedPackage> documentedPackages) {
+      TreeMap<String, ResetterInfo> resetterMap) {
     this.imports = new TreeSet<>(imports);
     this.shadowTypes = new TreeMap<>(shadowTypes);
     this.extraShadowTypes = new TreeMap<>(extraShadowTypes);
     this.extraShadowPickers = new TreeMap<>(extraShadowPickers);
     this.resetterMap = new TreeMap<>(resetterMap);
-    this.documentedPackages = new TreeMap<>(documentedPackages);
   }
 
   private static final ElementVisitor<TypeElement, Void> TYPE_ELEMENT_VISITOR =
@@ -88,7 +80,6 @@ public class RobolectricModel {
     private final TreeMap<String, String> extraShadowTypes = newTreeMap();
     private final TreeMap<String, String> extraShadowPickers = newTreeMap();
     private final TreeMap<String, ResetterInfo> resetterMap = newTreeMap();
-    private final Map<String, DocumentedPackage> documentedPackages = new TreeMap<>();
 
     private final Map<TypeElement, TypeElement> importMap = newHashMap();
     private final Map<TypeElement, String> referentMap = newHashMap();
@@ -141,50 +132,11 @@ public class RobolectricModel {
           new ResetterInfo(shadowTypeElement, elem));
     }
 
-    public void documentPackage(String name, String documentation) {
-      getDocumentedPackage(name).setDocumentation(documentation);
-    }
-
-    public void documentType(TypeElement type, String documentation, List<String> imports) {
-      DocumentedType documentedType = getDocumentedType(type);
-      documentedType.setDocumentation(documentation);
-      documentedType.imports = imports;
-    }
-
-    public void documentMethod(TypeElement shadowClass, DocumentedMethod documentedMethod) {
-      DocumentedType documentedType = getDocumentedType(shadowClass);
-      documentedType.methods.put(documentedMethod.getName(), documentedMethod);
-    }
-
-    private DocumentedPackage getDocumentedPackage(String name) {
-      DocumentedPackage documentedPackage = documentedPackages.get(name);
-      if (documentedPackage == null) {
-        documentedPackage = new DocumentedPackage(name);
-        documentedPackages.put(name, documentedPackage);
-      }
-      return documentedPackage;
-    }
-
-    private DocumentedPackage getDocumentedPackage(TypeElement type) {
-      Element pkgElement = type.getEnclosingElement();
-      return getDocumentedPackage(pkgElement.toString());
-    }
-
-    private DocumentedType getDocumentedType(TypeElement type) {
-      DocumentedPackage documentedPackage = getDocumentedPackage(type);
-      return documentedPackage.getDocumentedType(type.getQualifiedName().toString());
-    }
-
     RobolectricModel build() {
       prepare();
 
       return new RobolectricModel(
-          imports,
-          shadowTypes,
-          extraShadowTypes,
-          extraShadowPickers,
-          resetterMap,
-          documentedPackages);
+          imports, shadowTypes, extraShadowTypes, extraShadowPickers, resetterMap);
     }
 
     /**

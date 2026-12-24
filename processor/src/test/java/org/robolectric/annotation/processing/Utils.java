@@ -2,12 +2,10 @@ package org.robolectric.annotation.processing;
 
 import static com.google.testing.compile.JavaFileObjects.forResource;
 import static com.google.testing.compile.JavaFileObjects.forSourceString;
-import static org.robolectric.annotation.processing.RobolectricProcessor.JSON_DOCS_DIR;
 import static org.robolectric.annotation.processing.RobolectricProcessor.PACKAGE_OPT;
 import static org.robolectric.annotation.processing.RobolectricProcessor.SDK_CHECK_MODE;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.common.io.Files;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
@@ -28,7 +26,6 @@ public class Utils {
   public static final ImmutableMap<String, String> DEFAULT_OPTS =
       ImmutableMap.of(
           PACKAGE_OPT, "org.robolectric",
-          JSON_DOCS_DIR, Files.createTempDir().toString(),
           SDK_CHECK_MODE, "OFF");
 
   public static final JavaFileObject SHADOW_PROVIDER_SOURCE =

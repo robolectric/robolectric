@@ -2,12 +2,10 @@ package org.robolectric.annotation.processing;
 
 import static com.google.common.collect.Lists.newArrayList;
 
-import com.google.common.base.Equivalence;
 import com.google.common.base.Predicate;
 import com.google.common.collect.Iterables;
 import java.util.List;
 import java.util.Map.Entry;
-import javax.annotation.Nonnull;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -118,50 +116,6 @@ public class Helpers {
 
   List<TypeMirror> getExplicitBounds(TypeParameterElement typeParam) {
     return newArrayList(Iterables.filter(typeParam.getBounds(), notObject));
-  }
-
-  private final Equivalence<TypeMirror> typeMirrorEq =
-      new Equivalence<TypeMirror>() {
-        @Override
-        protected boolean doEquivalent(@Nonnull TypeMirror a, @Nonnull TypeMirror b) {
-          return types.isSameType(a, b);
-        }
-
-        @Override
-        protected int doHash(@Nonnull TypeMirror t) {
-          // We're not using the hash.
-          return 0;
-        }
-      };
-
-  private final Equivalence<TypeParameterElement> typeEq =
-      new Equivalence<TypeParameterElement>() {
-        @Override
-        @SuppressWarnings({"unchecked"})
-        protected boolean doEquivalent(TypeParameterElement arg0, TypeParameterElement arg1) {
-          // Casts are necessary due to flaw in pairwise equivalence implementation.
-          return typeMirrorEq
-              .pairwise()
-              .equivalent((List<TypeMirror>) arg0.getBounds(), (List<TypeMirror>) arg1.getBounds());
-        }
-
-        @Override
-        protected int doHash(@Nonnull TypeParameterElement arg0) {
-          // We don't use the hash code.
-          return 0;
-        }
-      };
-
-  @SuppressWarnings({"unchecked"})
-  public boolean isSameParameterList(
-      List<? extends TypeParameterElement> l1, List<? extends TypeParameterElement> l2) {
-    // Cast is necessary because of a flaw in the API design of "PairwiseEquivalent",
-    // a flaw that is even acknowledged in the source.
-    // Our casts are safe because we're not trying to add elements to the list
-    // and therefore can't violate the constraint.
-    return typeEq
-        .pairwise()
-        .equivalent((List<TypeParameterElement>) l1, (List<TypeParameterElement>) l2);
   }
 
   private TypeMirror getImplementedClassName(AnnotationMirror am) {
