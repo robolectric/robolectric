@@ -240,6 +240,6 @@ val prefetchDependencies =
     } // End doLast
   } // End task registration
 
-// The following line sets the CodeQL GitHub Action to use JDK 21:
-// languageVersion = JavaLanguageVersion.of(21)
+// The following line sets the CodeQL GitHub Action to use JDK 25:
+// languageVersion = JavaLanguageVersion.of(25)
 // See https://github.com/github/codeql-action/issues/1855
