@@ -519,7 +519,10 @@ public class ShadowPendingIntent {
   @Override
   @Implementation
   public int hashCode() {
-    int result = savedIntents != null ? Arrays.hashCode(savedIntents) : 0;
+    // Only the last Intent, which FLAG_UPDATE_CURRENT keeps, so that an update does not change the
+    // hash code.
+    int result =
+        savedIntents != null && savedIntents.length > 0 ? Objects.hashCode(getSavedIntent()) : 0;
     if (savedContext != null) {
       String packageName = savedContext.getPackageName();
       result = 31 * result + (packageName != null ? packageName.hashCode() : 0);
@@ -608,6 +611,11 @@ public class ShadowPendingIntent {
         ShadowPendingIntent shadowPendingIntent = Shadow.extract(pendingIntent);
         Intent intent = shadowPendingIntent.getSavedIntent();
         intent.replaceExtras(intents[intents.length - 1]);
+        // As in the framework, the existing last Intent is kept and the ones before it are
+        // replaced.
+        Intent[] updatedIntents = intents.clone();
+        updatedIntents[updatedIntents.length - 1] = intent;
+        shadowPendingIntent.savedIntents = updatedIntents;
         return pendingIntent;
       }
 
