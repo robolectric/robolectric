@@ -32,10 +32,10 @@ public class ClassNameValidator extends Validator {
   private final SdkStore sdkStore;
 
   public ClassNameValidator(
-      RobolectricModel.@NonNull Builder modelBuilder,
+      @NonNull RobolectricModel model,
       @NonNull ProcessingEnvironment env,
       @NonNull SdkStore sdkStore) {
-    super(modelBuilder, env, "org.robolectric.annotation.ClassName");
+    super(model, env, "org.robolectric.annotation.ClassName");
     this.sdkStore = sdkStore;
   }
 

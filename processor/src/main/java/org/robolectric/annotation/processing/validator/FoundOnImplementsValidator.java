@@ -19,8 +19,8 @@ public abstract class FoundOnImplementsValidator extends Validator {
   protected AnnotationMirror imp;
 
   public FoundOnImplementsValidator(
-      RobolectricModel.Builder modelBuilder, ProcessingEnvironment env, String annotationType) {
-    super(modelBuilder, env, annotationType);
+      RobolectricModel model, ProcessingEnvironment env, String annotationType) {
+    super(model, env, annotationType);
   }
 
   @Override

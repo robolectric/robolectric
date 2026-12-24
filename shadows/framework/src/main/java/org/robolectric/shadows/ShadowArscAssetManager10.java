@@ -87,7 +87,8 @@ import org.robolectric.util.ReflectionHelpers;
 @Implements(
     value = AssetManager.class,
     minSdk = Build.VERSION_CODES.Q,
-    shadowPicker = ShadowAssetManager.Picker.class)
+    shadowPicker = ShadowAssetManager.Picker.class,
+    isInAndroidSdk = false)
 @SuppressWarnings("NewApi")
 public class ShadowArscAssetManager10 extends ShadowAssetManager.ArscBase {
 

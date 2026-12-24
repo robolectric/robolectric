@@ -15,8 +15,8 @@ public class FilterValidator extends FoundOnImplementsValidator {
   public static final ImmutableSet<String> METHODS_ALLOWED_TO_BE_PUBLIC =
       ImmutableSet.of("toString", "hashCode", "equals");
 
-  public FilterValidator(RobolectricModel.Builder modelBuilder, ProcessingEnvironment env) {
-    super(modelBuilder, env, "org.robolectric.annotation.Filter");
+  public FilterValidator(RobolectricModel model, ProcessingEnvironment env) {
+    super(model, env, "org.robolectric.annotation.Filter");
   }
 
   @Override

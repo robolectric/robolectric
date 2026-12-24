@@ -15,8 +15,8 @@ import org.robolectric.annotation.processing.RobolectricModel;
 /** Validator that checks usages of {@link org.robolectric.annotation.RealObject}. */
 public class RealObjectValidator extends FoundOnImplementsValidator {
 
-  public RealObjectValidator(RobolectricModel.Builder modelBuilder, ProcessingEnvironment env) {
-    super(modelBuilder, env, "org.robolectric.annotation.RealObject");
+  public RealObjectValidator(RobolectricModel model, ProcessingEnvironment env) {
+    super(model, env, "org.robolectric.annotation.RealObject");
   }
 
   public static String join(List<?> params) {

@@ -12,6 +12,7 @@ kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_11 } }
 
 dependencies {
   compileOnly(libs.ksp.api)
+  implementation(project(":processor"))
   implementation(libs.kotlin.stdlib)
 
   // shadowapi provides the ShadowProvider/ClassTracker/Shadow types that the generated code (which

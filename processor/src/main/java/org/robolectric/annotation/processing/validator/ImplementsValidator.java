@@ -51,12 +51,12 @@ public class ImplementsValidator extends Validator {
   }
 
   public ImplementsValidator(
-      RobolectricModel.Builder modelBuilder,
+      RobolectricModel model,
       ProcessingEnvironment env,
       SdkCheckMode sdkCheckMode,
       SdkStore sdkStore,
       boolean allowInDev) {
-    super(modelBuilder, env, IMPLEMENTS_CLASS);
+    super(model, env, IMPLEMENTS_CLASS);
 
     this.sdkCheckMode = sdkCheckMode;
     this.checkKind = sdkCheckMode == SdkCheckMode.WARN ? Kind.WARNING : Kind.ERROR;
@@ -126,60 +126,21 @@ public class ImplementsValidator extends Validator {
         actualType = Helpers.getAnnotationTypeMirrorValue(types.asElement(value));
       }
     }
-    // Checking for a public modifier here is a bit of a hack to prevent extraneous imports
-    // from appearing in the generated files.
+    String sdkClassNameFq = sdkClassNameFq(av, cv);
+    // Checking for a public modifier here prevents shadowOf() methods that would not compile.
     // The version check is even more of a hack, and should be revisited as the
     // output in Robolectric_ShadowPickers.java makes little to no sense.
     if (actualType == null
         || !actualType.getModifiers().contains(Modifier.PUBLIC)
         || (maxSdk != -1 && maxSdk < MAX_SUPPORTED_ANDROID_SDK)) {
-      addShadowNotInSdk(shadowType, av, cv, shadowPickerTypeElement);
+      model.addExtraShadow(shadowType, sdkClassNameFq, shadowPickerTypeElement);
     } else {
-      modelBuilder.addShadowType(shadowType, actualType, shadowPickerTypeElement);
+      model.addShadowType(shadowType, actualType, shadowPickerTypeElement);
     }
 
-    String sdkClassNameFq = sdkClassNameFq(av, cv);
     validateShadow(sdkClassNameFq, shadowType, minSdk, maxSdk, allowInDev);
 
     return null;
-  }
-
-  private void addShadowNotInSdk(
-      TypeElement shadowType,
-      AnnotationValue valueAttr,
-      AnnotationValue classNameAttr,
-      TypeElement shadowPickerTypeElement) {
-
-    String sdkClassNameFq;
-    if (valueAttr == null) {
-      sdkClassNameFq = Helpers.getAnnotationStringValue(classNameAttr);
-    } else {
-      TypeMirror typeMirror = Helpers.getAnnotationTypeMirrorValue(valueAttr);
-      TypeElement typeElement = MoreElements.asType(types.asElement(typeMirror));
-      sdkClassNameFq = elements.getBinaryName(typeElement).toString();
-    }
-
-    // there's no such type at the current SDK level, so just use strings...
-    // getQualifiedName() uses Outer.Inner and we want Outer$Inner, so:
-    String name = getClassFQName(shadowType);
-    modelBuilder.addExtraShadow(sdkClassNameFq, name);
-    if (shadowPickerTypeElement != null) {
-      modelBuilder.addExtraShadowPicker(sdkClassNameFq, shadowPickerTypeElement);
-    }
-  }
-
-  static String getClassFQName(TypeElement elem) {
-    StringBuilder name = new StringBuilder();
-    while (isClassy(elem.getEnclosingElement().getKind())) {
-      name.insert(0, "$" + elem.getSimpleName());
-      elem = (TypeElement) elem.getEnclosingElement();
-    }
-    name.insert(0, elem.getQualifiedName());
-    return name.toString();
-  }
-
-  private static boolean isClassy(ElementKind kind) {
-    return kind == ElementKind.CLASS || kind == ElementKind.INTERFACE;
   }
 
   private void validateShadow(

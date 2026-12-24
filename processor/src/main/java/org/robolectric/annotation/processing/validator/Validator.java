@@ -20,7 +20,7 @@ import org.robolectric.annotation.processing.RobolectricModel;
 
 /** Base class for validators. */
 public abstract class Validator implements ElementVisitor<Void, Element> {
-  protected final RobolectricModel.Builder modelBuilder;
+  protected final RobolectricModel model;
   protected final Elements elements;
   protected final Types types;
   protected final Messager messager;
@@ -58,9 +58,8 @@ public abstract class Validator implements ElementVisitor<Void, Element> {
   protected Element currentElement;
   protected AnnotationMirror currentAnnotation;
 
-  public Validator(
-      RobolectricModel.Builder modelBuilder, ProcessingEnvironment env, String annotationType) {
-    this.modelBuilder = modelBuilder;
+  public Validator(RobolectricModel model, ProcessingEnvironment env, String annotationType) {
+    this.model = model;
     elements = env.getElementUtils();
     types = env.getTypeUtils();
     this.helpers = new Helpers(env);

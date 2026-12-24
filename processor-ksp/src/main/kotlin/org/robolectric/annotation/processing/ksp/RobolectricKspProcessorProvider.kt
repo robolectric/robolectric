@@ -11,6 +11,8 @@ import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFile
+import org.robolectric.annotation.processing.ShadowInfo
+import org.robolectric.annotation.processing.generator.ShadowProviderGenerator
 
 /** Java package for the generated `Shadows` class (required). */
 private const val PACKAGE_OPT = "org.robolectric.annotation.processing.shadowPackage"
@@ -52,7 +54,6 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
 
     val sourceFiles = linkedSetOf<KSFile>()
     val shadowInfos = mutableListOf<ShadowInfo>()
-    val resetterInfos = mutableListOf<ResetterInfo>()
 
     resolver.getSymbolsWithAnnotation(IMPLEMENTS_ANNOTATION).forEach { symbol ->
       val declaration = symbol as? KSClassDeclaration ?: return@forEach
@@ -61,7 +62,7 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
       }
 
       declaration.containingFile?.let(sourceFiles::add)
-      val shadowInfo = declaration.toShadowInfo(resolver)
+      val shadowInfo = declaration.toShadowInfo(resolver, environment.logger)
       if (shadowInfo == null) {
         environment.logger.error(
           "Unable to resolve @Implements target for '${declaration.qualifiedName?.asString()}'",
@@ -69,26 +70,18 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
         return@forEach
       }
       shadowInfos += shadowInfo
-      resetterInfos += declaration.directStaticResetters(shadowInfo, environment.logger)
-      resetterInfos += declaration.companionObjectResetters(shadowInfo)
     }
 
     if (shadowInfos.isNotEmpty() && !generated) {
       val dependencies = Dependencies(aggregating = true, *sourceFiles.toTypedArray())
-      writeShadowProvider(
-        codeGenerator = environment.codeGenerator,
-        dependencies = dependencies,
-        shadowPackage = shadowPackage,
-        shouldInstrumentPackages = shouldInstrumentPackages,
-        priority = priority,
-        shadowInfos = shadowInfos,
-        resetterInfos = resetterInfos,
-      )
-      writeServiceFile(
-        codeGenerator = environment.codeGenerator,
-        dependencies = dependencies,
-        shadowPackage = shadowPackage,
-      )
+      val generator =
+        ShadowProviderGenerator(shadowInfos, shadowPackage, shouldInstrumentPackages, priority)
+      environment.codeGenerator
+        .createNewFile(dependencies, shadowPackage, ShadowProviderGenerator.GEN_CLASS, "java")
+        .use { it.write(generator.generate().toByteArray()) }
+      environment.codeGenerator
+        .createNewFileByPath(dependencies, ShadowProviderGenerator.SERVICE_FILE, "")
+        .use { it.write(generator.generateServiceFile().toByteArray()) }
       generated = true
     }
 

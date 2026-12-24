@@ -50,15 +50,15 @@ dependencies {
   api(project(":annotations"))
   api(project(":shadowapi"))
 
+  api(libs.auto.value.annotations)
   compileOnly(libs.findbugs.jsr305)
   api(libs.asm)
   api(libs.asm.util)
   api(libs.guava)
   implementation(libs.auto.common)
+  annotationProcessor(libs.auto.value)
 
   testImplementation(libs.junit4)
-  testImplementation(libs.mockito)
-  testImplementation(libs.mockito.subclass)
   testImplementation(libs.compile.testing)
   testImplementation(libs.truth)
 }
