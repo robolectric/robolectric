@@ -68,15 +68,13 @@ jobs:
         id: test-jdk
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
           architecture: ${{ matrix.java-architecture }}
 
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Check that the tests run under Rosetta 2
         if: matrix.java-architecture == 'x64'

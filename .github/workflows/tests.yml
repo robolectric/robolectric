@@ -41,8 +41,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -82,8 +81,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -127,8 +125,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -178,8 +175,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -230,8 +226,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version-file: .github/.java-version
+          java-version-file: .github/.tool-versions
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
