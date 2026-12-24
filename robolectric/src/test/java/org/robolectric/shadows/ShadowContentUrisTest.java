@@ -39,8 +39,8 @@ public class ShadowContentUrisTest {
     ContentUris.parseId(Uri.withAppendedPath(URI, "bar"));
   }
 
-  @Test(expected = UnsupportedOperationException.class)
-  public void parseIdThrowsUnsupportedException() {
-    ContentUris.parseId(Uri.parse("mailto:bar@foo.com"));
+  @Test
+  public void parseId_opaqueUri_returnsMinusOne() {
+    assertThat(ContentUris.parseId(Uri.parse("mailto:bar@foo.com"))).isEqualTo(-1L);
   }
 }
