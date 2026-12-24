@@ -130,19 +130,7 @@ gradle.projectsEvaluated {
   }
 }
 
-tasks.register<Copy>("aggregateJsondocs") {
-  project.subprojects
-    .filter { it.pluginManager.hasPlugin(libs.plugins.robolectric.shadows.get().pluginId) }
-    .forEach { subproject ->
-      dependsOn(subproject.tasks.named("compileJava"))
-      from(subproject.layout.buildDirectory.dir("docs/json"))
-    }
-
-  into(layout.buildDirectory.dir("docs/json"))
-}
-
-val aggregateDocs =
-  tasks.register("aggregateDocs") { dependsOn(":aggregateJavadocs", ":aggregateJsondocs") }
+val aggregateDocs = tasks.register("aggregateDocs") { dependsOn(":aggregateJavadocs") }
 
 @Suppress("UNCHECKED_CAST") val allSdks = project.extra["allSdks"] as List<AndroidSdk>
 
