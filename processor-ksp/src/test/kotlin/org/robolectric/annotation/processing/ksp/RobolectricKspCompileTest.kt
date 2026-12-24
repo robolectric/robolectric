@@ -235,7 +235,7 @@ class RobolectricKspCompileTest {
   }
 
   @Test
-  fun classNameNestedTarget_isRegisteredUnderCanonicalName() {
+  fun classNameNestedTarget_isRegisteredUnderBinaryName() {
     // Java sources: '$' in a Java string literal is taken literally (Kotlin would interpolate it).
     val target =
       SourceFile.java(
@@ -254,7 +254,6 @@ class RobolectricKspCompileTest {
         package com.test.shadows;
         import org.robolectric.annotation.Implements;
 
-        // className in binary ('$') form; the processor registers the canonical (dot) name.
         @Implements(className = "com.test.shadows.Outer${'$'}Inner", isInAndroidSdk = false)
         public class ShadowNested {}
         """,
@@ -267,9 +266,8 @@ class RobolectricKspCompileTest {
     assertThat(content)
       .contains(
         "SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(" +
-          "\"com.test.shadows.Outer.Inner\", \"com.test.shadows.ShadowNested\"))",
+          "\"com.test.shadows.Outer\$Inner\", \"com.test.shadows.ShadowNested\"))",
       )
-    assertThat(content).doesNotContain("com.test.shadows.Outer\$Inner")
   }
 
   @Test
@@ -470,7 +468,7 @@ class RobolectricKspCompileTest {
   // ---------------------------------------------------------------------------
 
   @Test
-  fun nestedClass_shouldRegisterUnderCanonicalName() {
+  fun nestedClass_shouldRegisterUnderBinaryName() {
     val source =
       SourceFile.kotlin(
         "Outer.kt",
@@ -490,14 +488,11 @@ class RobolectricKspCompileTest {
     assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.OK)
 
     val content = result.shadowsJavaContent()
-    // SHADOWS is keyed by the canonical (dot) name, which ShadowMap looks up via
-    // getCanonicalName().
     assertThat(content)
       .contains(
         "SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(" +
-          "\"com.test.shadows.Outer.Inner\", \"com.test.shadows.ShadowInner\"))",
+          "\"com.test.shadows.Outer\$Inner\", \"com.test.shadows.ShadowInner\"))",
       )
-    assertThat(content).doesNotContain("com.test.shadows.Outer\$Inner")
   }
 
   @Test

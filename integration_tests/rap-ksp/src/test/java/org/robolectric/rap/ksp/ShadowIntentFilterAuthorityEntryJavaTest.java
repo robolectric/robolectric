@@ -12,7 +12,7 @@ import org.robolectric.shadow.api.Shadow;
 
 /**
  * Tests that a KSP-processed shadow of a nested framework class declared via {@code className} is
- * registered under its canonical (dot) name and applies at runtime.
+ * registered under its binary name and applies at runtime.
  */
 @RunWith(RobolectricTestRunner.class)
 public final class ShadowIntentFilterAuthorityEntryJavaTest {
@@ -25,13 +25,13 @@ public final class ShadowIntentFilterAuthorityEntryJavaTest {
   }
 
   @Test
-  public void nestedClassNameShadow_registeredUnderCanonicalName() {
+  public void nestedClassNameShadow_registeredUnderBinaryName() {
     // The KSP-generated Shadows provider in this package, not org.robolectric.Shadows.
     Shadows provider = new Shadows();
     boolean found =
         StreamSupport.stream(provider.getShadows().spliterator(), false)
             .map(Map.Entry::getKey)
-            .anyMatch("android.content.IntentFilter.AuthorityEntry"::equals);
+            .anyMatch("android.content.IntentFilter$AuthorityEntry"::equals);
     assertThat(found).isTrue();
   }
 }

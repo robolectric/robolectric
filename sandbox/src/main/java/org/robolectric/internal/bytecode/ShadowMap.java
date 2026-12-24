@@ -85,7 +85,7 @@ public class ShadowMap {
       shadowInfo = pickShadow(instrumentedClassName, clazz, shadowPickerClassName);
     } else if (shadowInfo == null) {
       try {
-        final ImmutableList<String> shadowNames = defaultShadows.get(clazz.getCanonicalName());
+        final ImmutableList<String> shadowNames = defaultShadows.get(instrumentedClassName);
         for (String shadowName : shadowNames) {
           if (shadowName != null) {
             Class<?> shadowClass = clazz.getClassLoader().loadClass(shadowName);
