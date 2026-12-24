@@ -162,9 +162,7 @@ public class ImplementsValidator extends Validator {
     // there's no such type at the current SDK level, so just use strings...
     // getQualifiedName() uses Outer.Inner and we want Outer$Inner, so:
     String name = getClassFQName(shadowType);
-    // SHADOW_MAP currently uses class dot syntax for keys, but SHADOW_PICKER_MAP uses
-    // FQ syntax for keys.
-    modelBuilder.addExtraShadow(sdkClassNameFq.replace('$', '.'), name);
+    modelBuilder.addExtraShadow(sdkClassNameFq, name);
     if (shadowPickerTypeElement != null) {
       modelBuilder.addExtraShadowPicker(sdkClassNameFq, shadowPickerTypeElement);
     }

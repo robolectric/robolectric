@@ -235,6 +235,31 @@ public class RobolectricProcessorTest {
   }
 
   @Test
+  public void resetterOfNestedHiddenClass_shouldCheckBinaryName() {
+    Compilation compilation =
+        javac()
+            .withProcessors(new RobolectricProcessor(DEFAULT_OPTS))
+            .compile(
+                SHADOW_PROVIDER_SOURCE,
+                SHADOW_CLASSTRACKER_SOURCE,
+                SHADOW_EXTRACTOR_SOURCE,
+                forSourceString(
+                    "org.robolectric.ShadowHidden",
+                    "package org.robolectric;\n"
+                        + "import org.robolectric.annotation.Implements;\n"
+                        + "import org.robolectric.annotation.Resetter;\n"
+                        + "@Implements(className = \"com.example.Outer$Hidden\")\n"
+                        + "public class ShadowHidden {\n"
+                        + "  @Resetter public static void reset() {}\n"
+                        + "}\n"));
+    assertThat(compilation).succeeded();
+    assertThat(compilation)
+        .generatedSourceFile("org.robolectric.Shadows")
+        .contentsAsUtf8String()
+        .contains("classTracker.isClassLoaded(\"com.example.Outer$Hidden\")");
+  }
+
+  @Test
   public void generatedShadowProvider_canConfigureInstrumentingPackages() {
     Map<String, String> options = new HashMap<>(DEFAULT_OPTS);
     options.put(SHOULD_INSTRUMENT_PKG_OPT, "false");
