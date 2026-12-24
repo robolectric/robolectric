@@ -299,4 +299,34 @@ public class RobolectricProcessorTest {
         .hasSourceEquivalentTo(
             Utils.sourceResource("org/robolectric/Robolectric_ShadowPickers.java.txt"));
   }
+
+  @Test
+  public void shouldEmitShadowPickerMap_whenOnlyHiddenClassesHavePickers() {
+    Compilation compilation =
+        javac()
+            .withProcessors(new RobolectricProcessor(DEFAULT_OPTS))
+            .compile(
+                SHADOW_PROVIDER_SOURCE,
+                SHADOW_CLASSTRACKER_SOURCE,
+                SHADOW_EXTRACTOR_SOURCE,
+                forSourceString(
+                    "org.robolectric.ShadowHidden",
+                    "package org.robolectric;\n"
+                        + "import org.robolectric.annotation.Implements;\n"
+                        + "import org.robolectric.shadow.api.ShadowPicker;\n"
+                        + "@Implements(className = \"com.example.Hidden\","
+                        + " shadowPicker = ShadowHidden.Picker.class)\n"
+                        + "public class ShadowHidden {\n"
+                        + "  public static class Picker implements ShadowPicker<ShadowHidden> {\n"
+                        + "    public Class<ShadowHidden> pickShadowClass() { return ShadowHidden.class; }\n"
+                        + "  }\n"
+                        + "}\n"));
+    assertThat(compilation).succeeded();
+    assertThat(compilation)
+        .generatedSourceFile("org.robolectric.Shadows")
+        .contentsAsUtf8String()
+        .contains(
+            "SHADOW_PICKER_MAP.put(\"com.example.Hidden\","
+                + " \"org.robolectric.ShadowHidden$Picker\");");
+  }
 }
