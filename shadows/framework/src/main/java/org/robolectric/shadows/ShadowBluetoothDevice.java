@@ -261,6 +261,7 @@ public class ShadowBluetoothDevice {
 
   @Implementation
   protected boolean cancelBondProcess() {
+    checkForBluetoothConnectPermission();
     if (bondState == BOND_BONDING) {
       setBondState(BOND_NONE);
       return true;

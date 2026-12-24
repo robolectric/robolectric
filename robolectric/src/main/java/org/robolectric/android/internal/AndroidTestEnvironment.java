@@ -574,8 +574,11 @@ public class AndroidTestEnvironment implements TestEnvironment {
     if (RuntimeEnvironment.getApiLevel() >= Q
         && Boolean.parseBoolean(
             System.getProperty("robolectric.installFakeMediaProvider", "true"))) {
+      ProviderInfo providerInfo = new ProviderInfo();
+      providerInfo.authority = MediaStore.AUTHORITY;
+      providerInfo.exported = true;
       this.fakeMediaProvider =
-          Robolectric.setupContentProvider(FakeMediaProvider.class, MediaStore.AUTHORITY);
+          Robolectric.buildContentProvider(FakeMediaProvider.class).create(providerInfo).get();
     }
 
     if (installContentProviders) {

@@ -272,6 +272,7 @@ public class RoboMonitoringInstrumentation extends Instrumentation {
       int requestCode,
       Bundle options,
       UserHandle user) {
+    intentMonitor.signalIntent(intent);
     ActivityResult ar = stubResultFor(intent);
     if (ar != null) {
       Log.i(TAG, String.format("Stubbing intent %s", intent));

@@ -62,6 +62,26 @@ public class ShadowContextWrapper {
   }
 
   /**
+   * Consumes the most recent {@code Intent} started in {@code userHandle} (either via {@code
+   * startActivityAsUser} or via {@code startActivity} on a context for that user) and returns it.
+   * Consuming an intent here also removes it from {@link #getNextStartedActivity()}.
+   *
+   * @return the most recently started {@code Intent} for {@code userHandle}, or {@code null}
+   */
+  public Intent getNextStartedActivityForUser(UserHandle userHandle) {
+    return getShadowInstrumentation().getNextStartedActivityForUser(userHandle);
+  }
+
+  /**
+   * Returns the most recent {@code Intent} started in {@code userHandle} without consuming it.
+   *
+   * @return the most recently started {@code Intent} for {@code userHandle}, or {@code null}
+   */
+  public Intent peekNextStartedActivityForUser(UserHandle userHandle) {
+    return getShadowInstrumentation().peekNextStartedActivityForUser(userHandle);
+  }
+
+  /**
    * Clears all {@code Intent}s started by {@link
    * ContextWrapper#startActivity(android.content.Intent)}.
    */

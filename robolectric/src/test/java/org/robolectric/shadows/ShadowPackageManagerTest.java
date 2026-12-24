@@ -5025,6 +5025,46 @@ public class ShadowPackageManagerTest {
   }
 
   @Test
+  public void queryIntentActivities_withImplicitSelector_matchesSelectorInsteadOfOuterIntent() {
+    ComponentName viewComponent = new ComponentName(TEST_PACKAGE_NAME, "ViewActivity");
+    ComponentName browserComponent = new ComponentName(TEST_PACKAGE2_NAME, "BrowserActivity");
+    shadowOf(packageManager).addActivityIfNotPresent(viewComponent);
+    IntentFilter viewFilter = new IntentFilter(Intent.ACTION_VIEW);
+    viewFilter.addCategory(Intent.CATEGORY_DEFAULT);
+    shadowOf(packageManager).addIntentFilterForActivity(viewComponent, viewFilter);
+
+    shadowOf(packageManager).addActivityIfNotPresent(browserComponent);
+    IntentFilter browserFilter = new IntentFilter(Intent.ACTION_MAIN);
+    browserFilter.addCategory(Intent.CATEGORY_APP_BROWSER);
+    browserFilter.addCategory(Intent.CATEGORY_DEFAULT);
+    shadowOf(packageManager).addIntentFilterForActivity(browserComponent, browserFilter);
+
+    Intent intent = new Intent(Intent.ACTION_VIEW);
+    intent.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+
+    List<ResolveInfo> results =
+        packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+
+    assertThat(results).hasSize(1);
+    assertThat(results.get(0).activityInfo.name).isEqualTo(browserComponent.getClassName());
+  }
+
+  @Test
+  public void queryIntentActivities_withUnmatchedImplicitSelector_returnsEmpty() {
+    ComponentName viewComponent = new ComponentName(TEST_PACKAGE_NAME, "ViewActivity");
+    shadowOf(packageManager).addActivityIfNotPresent(viewComponent);
+    IntentFilter viewFilter = new IntentFilter(Intent.ACTION_VIEW);
+    viewFilter.addCategory(Intent.CATEGORY_DEFAULT);
+    shadowOf(packageManager).addIntentFilterForActivity(viewComponent, viewFilter);
+
+    Intent intent = new Intent(Intent.ACTION_VIEW);
+    intent.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+
+    assertThat(packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY))
+        .isEmpty();
+  }
+
+  @Test
   public void getPackagesHoldingPermissions_returnPackages() {
     String permissionA = "com.android.providers.permission.test.a";
     String permissionB = "com.android.providers.permission.test.b";

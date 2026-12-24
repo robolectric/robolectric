@@ -112,6 +112,26 @@ public class ShadowPixelCopyTest {
     }
   }
 
+  @Test
+  public void requestWindow_realDrawTraversals_rgb565Destination_convertsPixels() {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    View content = new View(activity);
+    content.setBackgroundColor(Color.RED);
+    activity.setContentView(content);
+    ShadowLooper.idleMainLooper();
+    View decorView = activity.getWindow().getDecorView();
+    Bitmap bitmap =
+        Bitmap.createBitmap(decorView.getWidth(), decorView.getHeight(), Bitmap.Config.RGB_565);
+    AtomicInteger result = new AtomicInteger(-1);
+
+    PixelCopy.request(
+        activity.getWindow(), bitmap, result::set, new Handler(Looper.getMainLooper()));
+    ShadowLooper.idleMainLooper();
+
+    assertThat(result.get()).isEqualTo(PixelCopy.SUCCESS);
+    assertThat(bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2)).isEqualTo(Color.RED);
+  }
+
   /** Shows a translucent blue view in a window that has no background. */
   static final class TranslucentActivity extends Activity {
     @Override

@@ -769,18 +769,19 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
 
         return ImmutableList.of();
       } else {
+        Intent resolveIntent = intent.getSelector() != null ? intent.getSelector() : intent;
         // Each match with its package and its index in that package's manifest, so that matches
         // that tie on priority keep the order they are declared in, as on a device, rather than
         // the alphabetical order of the filter map.
         List<DeclaredResolveInfo> declared = new ArrayList<>();
         Map<ComponentName, List<IntentFilter>> filtersForPackage =
-            mapForPackage(filters, intent.getPackage());
+            mapForPackage(filters, resolveIntent.getPackage());
         components:
         for (Map.Entry<ComponentName, List<IntentFilter>> componentEntry :
             filtersForPackage.entrySet()) {
           ComponentName componentName = componentEntry.getKey();
           for (IntentFilter filter : componentEntry.getValue()) {
-            int match = matchIntentFilter(intent, filter);
+            int match = matchIntentFilter(resolveIntent, filter);
             if (match > 0) {
               PackageInfo packageInfo = packageInfos.get(componentName.getPackageName());
               I[] componentInfoArray = componentsInPackage.apply(packageInfo);

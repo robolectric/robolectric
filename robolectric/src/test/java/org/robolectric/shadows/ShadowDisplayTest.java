@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
@@ -18,6 +19,7 @@ import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Display.HdrCapabilities;
 import android.view.DisplayCutout;
+import android.view.RoundedCorner;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Before;
 import org.junit.Test;
@@ -251,6 +253,67 @@ public class ShadowDisplayTest {
     shadow.setDisplayCutout(cutout);
 
     assertEquals(cutout, display.getCutout());
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void setRoundedCorner_returnsRoundedCorner() {
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)).isNull();
+
+    RoundedCorner bottomLeft = new RoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, 50, 50, 1950);
+    RoundedCorner bottomRight =
+        new RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 60, 1020, 1940);
+    shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, bottomLeft);
+    shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, bottomRight);
+
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)).isNull();
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)).isNull();
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)).isEqualTo(bottomLeft);
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT))
+        .isEqualTo(bottomRight);
+
+    Display otherDisplay =
+        DisplayManagerGlobal.getInstance().getRealDisplay(Display.DEFAULT_DISPLAY);
+    assertThat(otherDisplay.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT))
+        .isEqualTo(bottomLeft);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void setRoundedCorner_nullClearsCorner() {
+    RoundedCorner bottomLeft = new RoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, 50, 50, 1950);
+    RoundedCorner bottomRight =
+        new RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 60, 1020, 1940);
+    shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, bottomLeft);
+    shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, bottomRight);
+
+    shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, null);
+
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)).isNull();
+    assertThat(display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT))
+        .isEqualTo(bottomRight);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void setRoundedCorner_invalidArguments_throwsIllegalArgumentException() {
+    assertThrows(IllegalArgumentException.class, () -> shadow.setRoundedCorner(-1, null));
+    assertThrows(IllegalArgumentException.class, () -> shadow.setRoundedCorner(4, null));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, "not a rounded corner"));
+    RoundedCorner roundedCorner = new RoundedCorner(RoundedCorner.POSITION_TOP_LEFT, 50, 50, 50);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> shadow.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, roundedCorner));
+  }
+
+  @Test
+  @Config(maxSdk = R)
+  public void setRoundedCorner_belowAndroidS_throwsUnsupportedOperationException() {
+    assertThrows(
+        UnsupportedOperationException.class,
+        () -> shadow.setRoundedCorner(0, /* roundedCorner= */ null));
   }
 
   @Config(minSdk = R)

@@ -168,6 +168,20 @@ public class SandboxClassLoader extends URLClassLoader implements ClassTracker {
     return fromLocal;
   }
 
+  /**
+   * {@link Module#getResourceAsStream} looks up resources for classes in this loader's unnamed
+   * module here rather than through {@link #getResource}. The sandbox has no URLs of its own, so
+   * search the same places {@link #getResource} does. kotlin-reflect, for example, reads its
+   * built-ins this way on JDK 9+.
+   */
+  @Override
+  protected URL findResource(String moduleName, String name) throws IOException {
+    if (moduleName == null) {
+      return getResource(name);
+    }
+    return super.findResource(moduleName, name);
+  }
+
   protected URL getResourceUrl(String name) {
     URL result = resourceProvider.getResource(name);
     if (LOG_RESOURCE_USAGE && result != null) {

@@ -420,6 +420,95 @@ public class ShadowNfcAdapterTest {
   }
 
   @Test
+  @Config(minSdk = BAKLAVA, maxSdk = CINNAMON_BUN)
+  public void enableReaderMode_nfcServiceDead_throwsDeadObjectException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    RuntimeException exception =
+        assertThrows(
+            RuntimeException.class,
+            () -> adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null));
+    assertThat(exception).hasCauseThat().isInstanceOf(DeadObjectException.class);
+    assertThat(shadowOf(adapter).isInReaderMode()).isFalse();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = VANILLA_ICE_CREAM)
+  public void enableReaderMode_nfcServiceDeadAndAdapterSetUpFailed_throwsNullPointerException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    failToSetUpNfcAdapter();
+
+    assertThrows(
+        NullPointerException.class,
+        () -> adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null));
+  }
+
+  @Test
+  public void enableReaderMode_nfcServiceBackAlive_enablesReaderMode() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
+    adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null);
+
+    assertThat(shadowOf(adapter).isInReaderMode()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, maxSdk = CINNAMON_BUN)
+  public void disableReaderMode_nfcServiceDead_throwsDeadObjectException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+    adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    RuntimeException exception =
+        assertThrows(RuntimeException.class, () -> adapter.disableReaderMode(activity));
+    assertThat(exception).hasCauseThat().isInstanceOf(DeadObjectException.class);
+    assertThat(shadowOf(adapter).isInReaderMode()).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = VANILLA_ICE_CREAM)
+  public void disableReaderMode_nfcServiceDeadAndAdapterSetUpFailed_throwsNullPointerException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+    adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    failToSetUpNfcAdapter();
+
+    assertThrows(NullPointerException.class, () -> adapter.disableReaderMode(activity));
+  }
+
+  @Test
+  public void disableReaderMode_nfcServiceBackAlive_disablesReaderMode() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    NfcAdapter.ReaderCallback callback = mock(NfcAdapter.ReaderCallback.class);
+    adapter.enableReaderMode(activity, callback, NfcAdapter.FLAG_READER_NFC_A, null);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
+    adapter.disableReaderMode(activity);
+
+    assertThat(shadowOf(adapter).isInReaderMode()).isFalse();
+  }
+
+  @Test
   public void dispatchTagDiscovered_shouldDispatchTagToCallback() {
     final Activity activity = Robolectric.setupActivity(Activity.class);
     NfcAdapter adapter = NfcAdapter.getDefaultAdapter(activity);
@@ -449,6 +538,55 @@ public class ShadowNfcAdapterTest {
     NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
     NfcAntennaInfo info = new NfcAntennaInfo(0, 0, false, Collections.emptyList());
     shadowOf(adapter).setNfcAntennaInfo(info);
+
+    assertThat(adapter.getNfcAntennaInfo()).isEqualTo(info);
+  }
+
+  @Test
+  @Config(minSdk = BAKLAVA, maxSdk = CINNAMON_BUN)
+  public void getNfcAntennaInfo_nfcServiceDead_throwsDeadObjectException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    NfcAntennaInfo info = new NfcAntennaInfo(0, 0, false, Collections.emptyList());
+    shadowOf(adapter).setNfcAntennaInfo(info);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    RuntimeException exception = assertThrows(RuntimeException.class, adapter::getNfcAntennaInfo);
+    assertThat(exception).hasCauseThat().isInstanceOf(DeadObjectException.class);
+  }
+
+  @Test
+  @Config(minSdk = POST_CINNAMON_BUN)
+  public void getNfcAntennaInfo_nfcServiceDeadPostCinnamonBun_returnsNull() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    NfcAntennaInfo info = new NfcAntennaInfo(0, 0, false, Collections.emptyList());
+    shadowOf(adapter).setNfcAntennaInfo(info);
+
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    assertThat(adapter.getNfcAntennaInfo()).isNull();
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE, maxSdk = VANILLA_ICE_CREAM)
+  public void getNfcAntennaInfo_nfcServiceDeadAndAdapterSetUpFailed_throwsNullPointerException() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    failToSetUpNfcAdapter();
+
+    assertThrows(NullPointerException.class, adapter::getNfcAntennaInfo);
+  }
+
+  @Test
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  public void getNfcAntennaInfo_nfcServiceBackAlive_returnsSetInfo() {
+    NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+    NfcAntennaInfo info = new NfcAntennaInfo(0, 0, false, Collections.emptyList());
+    shadowOf(adapter).setNfcAntennaInfo(info);
+    ShadowNfcAdapter.setNfcServiceDead(true);
+
+    ShadowNfcAdapter.setNfcServiceDead(false);
 
     assertThat(adapter.getNfcAntennaInfo()).isEqualTo(info);
   }

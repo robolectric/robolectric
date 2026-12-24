@@ -58,6 +58,7 @@ import android.net.Uri;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.UserHandle;
 import android.util.DisplayMetrics;
 import android.util.Rational;
 import android.view.Display;
@@ -1491,6 +1492,25 @@ public class ShadowActivityTest {
     activity.requestPermissions(permission, /* requestCode= */ 1007);
 
     assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+  }
+
+  @Test
+  public void startActivityAsUser_recordsActivityForTargetUser() {
+    try (ActivityController<Activity> controller = buildActivity(Activity.class)) {
+      Activity activity = controller.setup().get();
+      UserHandle targetUser = UserHandle.of(10);
+      UserHandle otherUser = UserHandle.of(11);
+      Intent intent = new Intent("com.example.ACTION");
+
+      activity.startActivityAsUser(intent, targetUser);
+
+      assertThat(shadowOf(activity).peekNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+      assertThat(shadowOf(activity).peekNextStartedActivity()).isEqualTo(intent);
+      assertThat(shadowOf(activity).getNextStartedActivityForUser(otherUser)).isNull();
+      assertThat(shadowOf(activity).getNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+      assertThat(shadowOf(activity).getNextStartedActivityForUser(targetUser)).isNull();
+      assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+    }
   }
 
   @Test

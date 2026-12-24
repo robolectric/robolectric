@@ -2,12 +2,14 @@ package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
+import static android.os.Build.VERSION_CODES.S_V2;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 
 import android.graphics.Path;
 import android.graphics.RectF;
 import java.util.List;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.nativeruntime.DefaultNativeRuntimeLoader;
@@ -71,7 +73,26 @@ public class ShadowNativePath extends ShadowPath {
 
   @Implementation(minSdk = O, maxSdk = UPSIDE_DOWN_CAKE)
   protected static void nRMoveTo(long nPath, float dx, float dy) {
-    PathNatives.nRMoveTo(nPath, dx, dy);
+    // The native runtime's Skia makes rMoveTo after close() relative to the start of the closed
+    // contour, which is the behavior since T. Through S, it is relative to the last vertex.
+    if (accurateRMoveTo() && RuntimeEnvironment.getApiLevel() <= S_V2) {
+      PathNatives.nRMoveToS(nPath, dx, dy);
+    } else {
+      PathNatives.nRMoveTo(nPath, dx, dy);
+    }
+  }
+
+  /**
+   * Returns whether {@link Path#rMoveTo} after {@link Path#close} matches the emulated SDK level.
+   * Through S, it behaves like T and above by default, offsetting from the start of the closed
+   * contour instead of from its last vertex.
+   *
+   * <p>This is off by default because nRMoveToS is not yet in a released native runtime. Turn it on
+   * with {@code -Drobolectric.accurateRMoveTo=true}. It changes how some paths, such as those
+   * parsed from SVG or vector drawable path data, are drawn on S and below.
+   */
+  private static boolean accurateRMoveTo() {
+    return Boolean.getBoolean("robolectric.accurateRMoveTo");
   }
 
   @Implementation(minSdk = O, maxSdk = UPSIDE_DOWN_CAKE)

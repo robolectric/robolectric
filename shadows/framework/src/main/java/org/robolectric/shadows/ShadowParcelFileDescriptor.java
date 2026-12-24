@@ -224,7 +224,11 @@ public class ShadowParcelFileDescriptor {
   @Implementation
   protected long getStatSize() {
     try {
-      return getFile().length();
+      RandomAccessFile file = getFile();
+      if (file == null) {
+        return -1;
+      }
+      return file.length();
     } catch (IOException e) {
       // This might occur when the file object has been closed.
       return -1;
@@ -237,11 +241,7 @@ public class ShadowParcelFileDescriptor {
       throw new IllegalStateException("Already closed");
     }
 
-    try {
-      return ReflectionHelpers.getField(getFile().getFD(), "fd");
-    } catch (IOException e) {
-      throw new RuntimeException(e);
-    }
+    return reflector(ShadowLinux.FileDescriptorReflector.class, getFileDescriptor()).getFd();
   }
 
   @Implementation

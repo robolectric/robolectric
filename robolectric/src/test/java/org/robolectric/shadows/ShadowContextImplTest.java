@@ -1,7 +1,10 @@
 package org.robolectric.shadows;
 
+import static android.content.pm.PackageManager.PERMISSION_DENIED;
+import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
@@ -17,8 +20,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.database.sqlite.SQLiteCantOpenDatabaseException;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -32,8 +38,13 @@ import android.widget.FrameLayout;
 import android.widget.RemoteViews;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.runner.intent.IntentCallback;
+import androidx.test.runner.intent.IntentMonitorRegistry;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.R;
@@ -568,14 +579,83 @@ public class ShadowContextImplTest {
 
   @Test
   public void startActivityAsUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    UserHandle otherUser = UserHandle.of(11);
     Intent intent = new Intent();
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     Bundle options = new Bundle();
 
-    context.startActivityAsUser(intent, options, Process.myUserHandle());
+    context.startActivityAsUser(intent, options, targetUser);
 
-    Intent launchedActivityIntent = shadowOf(context).getNextStartedActivity();
-    assertThat(launchedActivityIntent).isEqualTo(intent);
+    assertThat(shadowOf(context).peekNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+    assertThat(shadowOf(context).peekNextStartedActivity()).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(otherUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
+  }
+
+  @Test
+  public void startActivityAsUser_withoutNewTaskFlag_recordsTargetUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent("com.example.ACTION");
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isEqualTo(intent);
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void startActivityAsUser_signalsIntentMonitor() {
+    List<Intent> signaledIntents = new ArrayList<>();
+    IntentCallback callback = signaledIntents::add;
+    IntentMonitorRegistry.getInstance().addIntentCallback(callback);
+    try {
+      Intent intent = new Intent("com.example.ACTION");
+
+      context.startActivityAsUser(intent, /* options= */ null, UserHandle.of(10));
+
+      assertThat(signaledIntents).hasSize(1);
+      assertThat(signaledIntents.get(0).getAction()).isEqualTo("com.example.ACTION");
+    } finally {
+      IntentMonitorRegistry.getInstance().removeIntentCallback(callback);
+    }
+  }
+
+  @Test
+  public void startActivityAsUser_consumedViaGetNextStartedActivity_alsoConsumesForUser() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+
+    assertThat(shadowOf(context).getNextStartedActivity()).isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+  }
+
+  @Test
+  public void startActivity_recordsCallingContextUser() {
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivity(intent);
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(UserHandle.of(10))).isNull();
+    assertThat(shadowOf(context).getNextStartedActivityForUser(Process.myUserHandle()))
+        .isEqualTo(intent);
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
+  }
+
+  @Test
+  public void clearNextStartedActivities_clearsPerUserActivities() {
+    UserHandle targetUser = UserHandle.of(10);
+    Intent intent = new Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+    context.startActivityAsUser(intent, /* options= */ null, targetUser);
+    shadowOf(context).clearNextStartedActivities();
+
+    assertThat(shadowOf(context).getNextStartedActivityForUser(targetUser)).isNull();
+    assertThat(shadowOf(context).getNextStartedActivity()).isNull();
   }
 
   @Test
@@ -589,6 +669,491 @@ public class ShadowContextImplTest {
     shadowContext.setUserId(userId);
 
     assertThat(context.getUserId()).isEqualTo(userId);
+  }
+
+  @Test
+  public void checkUriPermission_deniedByDefaultForNonRootUid() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+
+    assertThat(
+            context.checkUriPermission(
+                uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, /* uid= */ 12345, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void checkUriPermission_grantedForRootUid() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ 0, Process.ROOT_UID, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  @Test
+  public void grantUriPermission_readOnly_grantsReadToTargetPackageUidOnly() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+    installPackageWithUid("com.other.pkg", 12346);
+
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                /* callerToken= */ new Binder()))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12346, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_incrementalWriteGrant_combinesWithExistingReadGrant() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  @Test
+  public void grantUriPermission_selfPackage_grantsToProcessMyUid() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+
+    context.grantUriPermission(
+        context.getPackageName(), uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(context.checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  @Test
+  public void grantUriPermission_nullTargetPackage_throwsIllegalArgumentException() {
+    Uri contentUri = Uri.parse("content://com.example.provider/items/1");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            context.grantUriPermission(
+                /* toPackage= */ null, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION));
+  }
+
+  @Test
+  public void grantUriPermission_disallowedModeFlags_throwsIllegalArgumentException() {
+    Uri contentUri = Uri.parse("content://com.example.provider/items/1");
+    String packageName = context.getPackageName();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> context.grantUriPermission(packageName, contentUri, Intent.FLAG_ACTIVITY_NEW_TASK));
+  }
+
+  @Test
+  public void grantUriPermission_nonAccessModeFlags_doesNotGrant() {
+    Uri contentUri = Uri.parse("content://com.example.provider/items/1");
+    String packageName = context.getPackageName();
+
+    context.grantUriPermission(packageName, /* uri= */ null, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    context.grantUriPermission(packageName, contentUri, /* modeFlags= */ 0);
+    context.grantUriPermission(
+        packageName, contentUri, Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+    context.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                contentUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_nonContentScheme_doesNotGrant() {
+    Uri fileUri = Uri.parse("file:///sdcard/test.txt");
+
+    context.grantUriPermission(
+        context.getPackageName(), fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                fileUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_uninstalledTargetPackage_doesNotGrant() {
+    Uri contentUri = Uri.parse("content://com.example.provider/items/1");
+
+    context.grantUriPermission(
+        "com.uninstalled.pkg", contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                contentUri, /* pid= */ -1, 99999, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_prefixFlag_matchesSubpathsAndRevokes() {
+    Uri prefixUri = Uri.parse("content://com.example.provider/dir");
+    Uri childUri = Uri.parse("content://com.example.provider/dir/sub/file.txt");
+    Uri siblingUri = Uri.parse("content://com.example.provider/dir2/file.txt");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission(
+        "com.target.pkg",
+        prefixUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                prefixUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                siblingUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                prefixUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+
+    context.revokeUriPermission(prefixUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                prefixUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void checkUriPermission_multipleMatchingGrants_evaluatesEachGrant() {
+    Uri prefixUri = Uri.parse("content://com.example.provider/dir");
+    Uri childUri = Uri.parse("content://com.example.provider/dir/sub/file.txt");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    // Grant exact WRITE first, then prefix READ; checking READ on childUri must not stop at the
+    // first URI match, while checking READ | WRITE requires a single grant with both flags.
+    context.grantUriPermission("com.target.pkg", childUri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+    context.grantUriPermission(
+        "com.target.pkg",
+        prefixUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                childUri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void revokeUriPermission_partialFlags_revokesOnlySpecifiedFlag() {
+    Uri childUri = Uri.parse("content://com.example.provider/dir/nested/1");
+    installPackageWithUid("com.target.pkg", 12345);
+    context.grantUriPermission(
+        "com.target.pkg",
+        childUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+
+    context.revokeUriPermission(childUri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void revokeUriPermission_parentPrefix_revokesChildGrant() {
+    Uri parentUri = Uri.parse("content://com.example.provider/dir");
+    Uri childUri = Uri.parse("content://com.example.provider/dir/nested/1");
+    installPackageWithUid("com.target.pkg", 12345);
+    context.grantUriPermission("com.target.pkg", childUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    context.revokeUriPermission(parentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                childUri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_afterRevoke_restoresPermission() {
+    Uri uri = Uri.parse("content://com.example.provider/dir/nested/1");
+    installPackageWithUid("com.target.pkg", 12345);
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  @Test
+  public void grantUriPermission_withoutPersistableFlag_deniesPersistableCheck() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission("com.target.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void grantUriPermission_withPersistableFlag_grantsAndRevokesPersistableCheck() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission(
+        "com.target.pkg",
+        uri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+
+    context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri,
+                /* pid= */ -1,
+                12345,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void revokeUriPermission_withTargetPackage_revokesOnlyTargetPackage() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.pkg.one", 12345);
+    installPackageWithUid("com.pkg.two", 12346);
+
+    context.grantUriPermission("com.pkg.one", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    context.grantUriPermission("com.pkg.two", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    context.revokeUriPermission("com.pkg.one", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            context.checkUriPermission(
+                uri, /* pid= */ -1, 12346, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  @Test
+  @Config(minSdk = S)
+  public void checkUriPermissions_returnsResultsForEachUri() {
+    Uri grantedUri = Uri.parse("content://com.example.provider/items/1");
+    Uri deniedUri = Uri.parse("content://com.example.provider/items/2");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission("com.target.pkg", grantedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    int[] results =
+        context.checkUriPermissions(
+            Arrays.asList(grantedUri, deniedUri),
+            /* pid= */ -1,
+            12345,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(results).asList().containsExactly(PERMISSION_GRANTED, PERMISSION_DENIED).inOrder();
+  }
+
+  @Test
+  public void checkCallingUriPermission_andEnforceUriPermission() {
+    Uri uri = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.caller.pkg", 12345);
+
+    assertThrows(
+        SecurityException.class,
+        () ->
+            context.enforceUriPermission(
+                uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION, "denied"));
+
+    context.grantUriPermission("com.caller.pkg", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    context.enforceUriPermission(
+        uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION, "granted");
+
+    // When calling PID == Process.myPid(), checkCallingUriPermission returns PERMISSION_DENIED.
+    ShadowBinder.reset();
+    assertThat(context.checkCallingUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+
+    try {
+      ShadowBinder.setCallingPid(Process.myPid() + 1);
+      ShadowBinder.setCallingUid(12345);
+      assertThat(context.checkCallingUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+          .isEqualTo(PERMISSION_GRANTED);
+    } finally {
+      ShadowBinder.reset();
+    }
+  }
+
+  @Test
+  public void uriPermission_stripsUserIdFromAuthority() {
+    Uri uriWithUser = Uri.parse("content://0@com.example.provider/items/1");
+    Uri uriWithoutUser = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission(
+        "com.target.pkg", uriWithUser, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uriWithoutUser, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            context.checkUriPermission(
+                uriWithUser, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+
+    context.revokeUriPermission(uriWithoutUser, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                uriWithUser, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void uriPermission_isolatesDifferentSourceUsers() {
+    Uri user0Uri = Uri.parse("content://0@com.example.provider/items/1");
+    Uri user10Uri = Uri.parse("content://10@com.example.provider/items/1");
+    Uri uriWithoutUser = Uri.parse("content://com.example.provider/items/1");
+    installPackageWithUid("com.target.pkg", 12345);
+
+    context.grantUriPermission("com.target.pkg", user0Uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+    assertThat(
+            context.checkUriPermission(
+                user10Uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+
+    shadowContext.setUserId(10);
+    assertThat(
+            context.checkUriPermission(
+                uriWithoutUser, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+
+    context.revokeUriPermission(user10Uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    shadowContext.setUserId(0);
+    assertThat(
+            context.checkUriPermission(
+                user0Uri, /* pid= */ -1, 12345, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+  }
+
+  private void installPackageWithUid(String packageName, int uid) {
+    PackageInfo packageInfo = new PackageInfo();
+    packageInfo.packageName = packageName;
+    ApplicationInfo applicationInfo = new ApplicationInfo();
+    applicationInfo.packageName = packageName;
+    applicationInfo.uid = uid;
+    applicationInfo.flags = ApplicationInfo.FLAG_INSTALLED;
+    packageInfo.applicationInfo = applicationInfo;
+    shadowOf(context.getPackageManager()).installPackage(packageInfo);
   }
 
   private TestServiceConnection buildServiceConnection() {

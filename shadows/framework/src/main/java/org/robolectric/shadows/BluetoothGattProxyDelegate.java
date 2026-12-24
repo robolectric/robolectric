@@ -12,7 +12,6 @@ import android.bluetooth.le.IAdvertisingSetCallback;
 import android.bluetooth.le.PeriodicAdvertisingParameters;
 import android.content.AttributionSource;
 import android.os.IBinder;
-import android.os.RemoteException;
 import java.util.Collections;
 import java.util.List;
 import org.robolectric.RuntimeEnvironment;
@@ -43,7 +42,8 @@ class BluetoothGattProxyDelegate {
 
   private void invokeOnAdvertisingSetStarted(IAdvertisingSetCallback callback) {
     reflector(IAdvertisingSetCallbackReflectorU.class, callback)
-        .onAdvertisingSetStarted(0, 0, AdvertisingSetCallback.ADVERTISE_SUCCESS);
+        .onAdvertisingSetStarted(
+            FakeAdvertisingSets.start(callback), 0, AdvertisingSetCallback.ADVERTISE_SUCCESS);
   }
 
   // for android V
@@ -61,8 +61,8 @@ class BluetoothGattProxyDelegate {
 
     reflector(IAdvertisingSetCallbackReflectorV.class, callback)
         .onAdvertisingSetStarted(
-            ReflectionHelpers.createNullProxy(IBinder.class),
-            0,
+            FakeAdvertisingSets.createServiceBinder(createBluetoothGattProxy()),
+            FakeAdvertisingSets.start(callback),
             parameters.getTxPowerLevel(),
             AdvertisingSetCallback.ADVERTISE_SUCCESS);
   }
@@ -129,14 +129,14 @@ class BluetoothGattProxyDelegate {
     invokeOnAdvertisingSetStarted(callback);
   }
 
+  // for android O to R
+  public void stopAdvertisingSet(IAdvertisingSetCallback callback) {
+    stopAdvertisingSet(callback, null);
+  }
+
   public void stopAdvertisingSet(
       IAdvertisingSetCallback callback, AttributionSource attributionSource) {
-    try {
-      callback.onAdvertisingSetStopped(0 /* advertiserId */);
-    } catch (RemoteException e) {
-      // should never happen
-      throw new RuntimeException(e);
-    }
+    FakeAdvertisingSets.stopAndReport(callback);
   }
 
   // for android U
@@ -146,6 +146,48 @@ class BluetoothGattProxyDelegate {
       @ClassName("com.android.bluetooth.x.com.android.modules.utils.SynchronousResultReceiver")
           Object recv) {
     stopAdvertisingSet(callback, attributionSource);
+    reflector(SynchronousResultReceiverReflector.class, recv).send(null);
+  }
+
+  // for android O to R
+  public void setAdvertisingData(int advertiserId, AdvertiseData data) {
+    FakeAdvertisingSets.setAdvertisingData(advertiserId);
+  }
+
+  // for android S and V
+  public void setAdvertisingData(
+      int advertiserId, AdvertiseData data, AttributionSource attributionSource) {
+    FakeAdvertisingSets.setAdvertisingData(advertiserId);
+  }
+
+  // for android T and U
+  public void setAdvertisingData(
+      int advertiserId,
+      AdvertiseData data,
+      AttributionSource attributionSource,
+      @ClassName("com.android.bluetooth.x.com.android.modules.utils.SynchronousResultReceiver")
+          Object recv) {
+    FakeAdvertisingSets.setAdvertisingData(advertiserId);
+    reflector(SynchronousResultReceiverReflector.class, recv).send(null);
+  }
+
+  // for android O to R
+  public void getOwnAddress(int advertiserId) {
+    FakeAdvertisingSets.getOwnAddress(advertiserId);
+  }
+
+  // for android S and V
+  public void getOwnAddress(int advertiserId, AttributionSource attributionSource) {
+    FakeAdvertisingSets.getOwnAddress(advertiserId);
+  }
+
+  // for android T and U
+  public void getOwnAddress(
+      int advertiserId,
+      AttributionSource attributionSource,
+      @ClassName("com.android.bluetooth.x.com.android.modules.utils.SynchronousResultReceiver")
+          Object recv) {
+    FakeAdvertisingSets.getOwnAddress(advertiserId);
     reflector(SynchronousResultReceiverReflector.class, recv).send(null);
   }
 

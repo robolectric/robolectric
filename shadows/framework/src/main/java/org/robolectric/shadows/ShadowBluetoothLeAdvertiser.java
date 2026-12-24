@@ -29,9 +29,17 @@ public class ShadowBluetoothLeAdvertiser {
     return bluetoothLeAdvertiserReflector.getLegacyAdvertisers().size();
   }
 
-  /** Returns the count of current ongoing Bluetooth LE advertising set requests. */
+  /**
+   * Returns the count of current ongoing Bluetooth LE advertising set requests, including the ones
+   * backing {@link BluetoothLeAdvertiser#startAdvertising} calls.
+   *
+   * <p>The count is kept by the fake Bluetooth stack, which counts an advertising set from the time
+   * it is started until it is stopped. It doesn't depend on the internal state of {@link
+   * BluetoothLeAdvertiser}, and it is shared by all the advertisers, which in practice all come
+   * from the default {@link android.bluetooth.BluetoothAdapter}.
+   */
   public int getAdvertisingSetRequestCount() {
-    return bluetoothLeAdvertiserReflector.getAdvertisingSets().size();
+    return FakeAdvertisingSets.getStartedCount();
   }
 
   @Filter(order = Order.AFTER)
@@ -59,8 +67,5 @@ public class ShadowBluetoothLeAdvertiser {
   private interface BluetoothLeAdvertiserReflector {
     @Accessor("mLegacyAdvertisers")
     Map<AdvertiseCallback, AdvertisingSetCallback> getLegacyAdvertisers();
-
-    @Accessor("mAdvertisingSets")
-    Map<?, ?> getAdvertisingSets();
   }
 }

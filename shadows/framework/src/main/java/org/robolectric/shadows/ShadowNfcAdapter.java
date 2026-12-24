@@ -206,6 +206,14 @@ public class ShadowNfcAdapter {
     if (callback == null) {
       throw new NullPointerException("ReaderCallback is null");
     }
+    if (hasLostNfcService()) {
+      // NfcAdapter deals with the loss by itself, so it fails or recovers like on a device.
+      reflector(NfcAdapterReflector.class, nfcAdapter)
+          .enableReaderMode(activity, callback, flags, extras);
+      if (hasLostNfcService()) {
+        return;
+      }
+    }
 
     synchronized (this) {
       readerCallback = callback;
@@ -219,6 +227,13 @@ public class ShadowNfcAdapter {
         .getPackageManager()
         .hasSystemFeature(PackageManager.FEATURE_NFC)) {
       throw new UnsupportedOperationException();
+    }
+    if (hasLostNfcService()) {
+      // NfcAdapter deals with the loss by itself, so it fails or recovers like on a device.
+      reflector(NfcAdapterReflector.class, nfcAdapter).disableReaderMode(activity);
+      if (hasLostNfcService()) {
+        return;
+      }
     }
     synchronized (this) {
       readerCallback = null;
@@ -353,6 +368,14 @@ public class ShadowNfcAdapter {
   // TODO: use NfcAntennaInfo when minimum supported compile SDK is >= android U
   @Implementation(minSdk = UPSIDE_DOWN_CAKE)
   protected @ClassName("android.nfc.NfcAntennaInfo") Object getNfcAntennaInfo() {
+    if (hasLostNfcService()) {
+      // NfcAdapter deals with the loss by itself, so it fails or recovers like on a device.
+      Object antennaInfoWithoutService =
+          reflector(NfcAdapterReflector.class, nfcAdapter).getNfcAntennaInfo();
+      if (hasLostNfcService()) {
+        return antennaInfoWithoutService;
+      }
+    }
     synchronized (this) {
       return nfcAntennaInfo;
     }
@@ -514,6 +537,17 @@ public class ShadowNfcAdapter {
 
     @Direct
     boolean isEnabled();
+
+    @Direct
+    void enableReaderMode(
+        Activity activity, NfcAdapter.ReaderCallback callback, int flags, Bundle extras);
+
+    @Direct
+    void disableReaderMode(Activity activity);
+
+    @Direct
+    @ClassName("android.nfc.NfcAntennaInfo")
+    Object getNfcAntennaInfo();
   }
 
   @ForType(Tag.class)

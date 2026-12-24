@@ -219,11 +219,12 @@ public class ShadowPixelCopy {
     ShadowNativeSurface shadowSurface = Shadow.extract(surface);
     ImageReader imageReader = shadowSurface.getContainerImageReader();
 
-    if (doDimensionsMatch(destBitmap, imageReader.getWidth(), imageReader.getHeight(), srcRect)) {
-      // fast path, just copy to destination screenshot, no need to resize
+    if (doDimensionsMatch(destBitmap, imageReader.getWidth(), imageReader.getHeight(), srcRect)
+        && hasRenderedPixelFormat(destBitmap)) {
+      // fast path, just copy to destination screenshot, no need to resize or convert
       copyFromImageReader(imageReader, destBitmap);
     } else {
-      // need to resize bitmap
+      // need to resize or convert bitmap
       Bitmap intermediateBitmap =
           Bitmap.createBitmap(
               imageReader.getWidth(), imageReader.getHeight(), Bitmap.Config.ARGB_8888);

@@ -124,8 +124,10 @@ public class ActivityController<T extends Activity>
     packageManager.setComponentEnabledSetting(
         componentName, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, 0);
     ShadowActivity shadowActivity = Shadow.extract(component);
+    Intent launchIntent = getIntent();
     shadowActivity.callAttach(
-        getIntent(), activityOptions, lastNonConfigurationInstances, overrideConfig);
+        launchIntent, activityOptions, lastNonConfigurationInstances, overrideConfig);
+    grantUriPermissionFromIntent(launchIntent);
     if (RuntimeEnvironment.getApiLevel() >= S) {
       if (shareableActivityToken == null) {
         shareableActivityToken = activityReflector.getShareableActivityTokenField();
@@ -405,7 +407,10 @@ public class ActivityController<T extends Activity>
   }
 
   public ActivityController<T> newIntent(Intent intent) {
-    invokeWhilePaused(() -> activityReflector.onNewIntent(intent));
+    invokeWhilePaused(() -> {
+      grantUriPermissionFromIntent(intent);
+      activityReflector.onNewIntent(intent);
+    });
     return this;
   }
 

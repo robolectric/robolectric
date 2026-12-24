@@ -3,13 +3,16 @@ package org.robolectric.shadows;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static org.robolectric.shadow.api.Shadow.directlyOn;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.annotation.RequiresPermission;
+import android.app.Activity;
 import android.app.ActivityThread;
+import android.app.Instrumentation;
 import android.app.LoadedApk;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -27,6 +30,7 @@ import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteCantOpenDatabaseException;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabase.CursorFactory;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.FileUtils;
@@ -42,6 +46,7 @@ import java.io.FileOutputStream;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -52,6 +57,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowInstrumentation.InstrumentationReflector;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.Direct;
@@ -310,6 +316,38 @@ public class ShadowContextImpl {
   }
 
   @Implementation
+  protected void grantUriPermission(String toPackage, Uri uri, int modeFlags) {
+    getShadowInstrumentation().grantUriPermission(realContextImpl, toPackage, uri, modeFlags);
+  }
+
+  @Implementation
+  protected void revokeUriPermission(Uri uri, int modeFlags) {
+    getShadowInstrumentation()
+        .revokeUriPermission(realContextImpl, /* toPackage= */ null, uri, modeFlags);
+  }
+
+  @Implementation(minSdk = O)
+  protected void revokeUriPermission(String toPackage, Uri uri, int modeFlags) {
+    getShadowInstrumentation().revokeUriPermission(realContextImpl, toPackage, uri, modeFlags);
+  }
+
+  @Implementation
+  protected int checkUriPermission(Uri uri, int pid, int uid, int modeFlags) {
+    return getShadowInstrumentation().checkUriPermission(realContextImpl, uri, pid, uid, modeFlags);
+  }
+
+  @Implementation
+  protected int checkUriPermission(Uri uri, int pid, int uid, int modeFlags, IBinder callerToken) {
+    return checkUriPermission(uri, pid, uid, modeFlags);
+  }
+
+  @Implementation(minSdk = S)
+  protected int[] checkUriPermissions(List<Uri> uris, int pid, int uid, int modeFlags) {
+    return getShadowInstrumentation()
+        .checkUriPermissions(realContextImpl, uris, pid, uid, modeFlags);
+  }
+
+  @Implementation
   protected Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
     return getShadowInstrumentation().registerReceiver(receiver, filter, 0, realContextImpl);
   }
@@ -451,14 +489,40 @@ public class ShadowContextImpl {
   }
 
   /**
-   * Behaves as {@link android.app.ContextImpl#startActivity(Intent, Bundle)}. The user parameter is
-   * ignored.
+   * Dispatches to {@link Instrumentation#execStartActivity} with {@code user} so started activities
+   * can be inspected via {@link ShadowContextWrapper#getNextStartedActivity()} and {@link
+   * ShadowContextWrapper#getNextStartedActivityForUser(UserHandle)}.
    */
   @Implementation
   protected void startActivityAsUser(Intent intent, Bundle options, UserHandle user) {
-    // TODO: Remove this once {@link com.android.server.wmActivityTaskManagerService} is
+    // TODO: Remove this once {@link com.android.server.wm.ActivityTaskManagerService} is
     // properly shadowed.
-    reflector(ContextImplReflector.class, realContextImpl).startActivity(intent, options);
+    ActivityThread activityThread = (ActivityThread) RuntimeEnvironment.getActivityThread();
+    Instrumentation instrumentation = activityThread.getInstrumentation();
+    Context outerContext = reflector(ContextImplReflector.class, realContextImpl).getOuterContext();
+    if (RuntimeEnvironment.getApiLevel() >= O) {
+      reflector(InstrumentationReflector.class, instrumentation)
+          .execStartActivity(
+              outerContext,
+              activityThread.getApplicationThread(),
+              /* token= */ null,
+              /* target= */ (String) null,
+              intent,
+              /* requestCode= */ -1,
+              options,
+              user);
+    } else {
+      reflector(InstrumentationReflector.class, instrumentation)
+          .execStartActivity(
+              outerContext,
+              activityThread.getApplicationThread(),
+              /* token= */ null,
+              /* target= */ (Activity) null,
+              intent,
+              /* requestCode= */ -1,
+              options,
+              user);
+    }
   }
 
   /**
@@ -593,6 +657,8 @@ public class ShadowContextImpl {
         Configuration overrideConfiguration);
 
     void setOuterContext(Context context);
+
+    Context getOuterContext();
 
     @Direct
     Object getSystemService(String name);

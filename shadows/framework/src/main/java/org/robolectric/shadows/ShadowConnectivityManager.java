@@ -230,6 +230,12 @@ public class ShadowConnectivityManager {
   }
 
   @Implementation(minSdk = S)
+  protected void registerSystemDefaultNetworkCallback(
+      ConnectivityManager.NetworkCallback networkCallback, Handler handler) {
+    registerDefaultNetworkCallback(networkCallback, handler);
+  }
+
+  @Implementation(minSdk = S)
   protected void registerBestMatchingNetworkCallback(
       NetworkRequest request,
       ConnectivityManager.NetworkCallback networkCallback,

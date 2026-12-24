@@ -4,6 +4,7 @@ import static android.Manifest.permission.ASSOCIATE_COMPANION_DEVICES;
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
 import static androidx.test.core.app.ApplicationProvider.getApplicationContext;
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.Assert.assertThrows;
@@ -90,6 +91,75 @@ public class ShadowCompanionDeviceManagerTest {
     shadowOf(companionDeviceManager).addAssociation(associationInfo);
     assertThat(companionDeviceManager.getAssociations())
         .contains(MAC_ADDRESS.toLowerCase(Locale.ROOT));
+  }
+
+  @Test
+  public void testAddAssociation_preservesInsertionOrder() {
+    shadowCompanionDeviceManager.addAssociation("AA:AA:AA:AA:AA:AA");
+    shadowCompanionDeviceManager.addAssociation("BB:BB:BB:BB:BB:BB");
+    shadowCompanionDeviceManager.addAssociation("CC:CC:CC:CC:CC:CC");
+    assertThat(companionDeviceManager.getAssociations())
+        .containsExactly("AA:AA:AA:AA:AA:AA", "BB:BB:BB:BB:BB:BB", "CC:CC:CC:CC:CC:CC")
+        .inOrder();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.TIRAMISU)
+  public void testAddAssociation_withAssociationInfo_preservesInsertionOrder() {
+    AssociationInfo info1 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(1)
+            .setDeviceMacAddress("AA:AA:AA:AA:AA:AA")
+            .build();
+    AssociationInfo info2 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(2)
+            .setDeviceMacAddress("BB:BB:BB:BB:BB:BB")
+            .build();
+    AssociationInfo info3 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(3)
+            .setDeviceMacAddress("CC:CC:CC:CC:CC:CC")
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info1);
+    shadowCompanionDeviceManager.addAssociation(info2);
+    shadowCompanionDeviceManager.addAssociation(info3);
+
+    assertThat(companionDeviceManager.getMyAssociations())
+        .containsExactly(info1, info2, info3)
+        .inOrder();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.TIRAMISU)
+  public void testSetAssociationTrusted_preservesInsertionOrder() {
+    AssociationInfo info1 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(1)
+            .setDeviceMacAddress("AA:AA:AA:AA:AA:AA")
+            .build();
+    AssociationInfo info2 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(2)
+            .setDeviceMacAddress("BB:BB:BB:BB:BB:BB")
+            .build();
+    AssociationInfo info3 =
+        AssociationInfoBuilder.newBuilder()
+            .setId(3)
+            .setDeviceMacAddress("CC:CC:CC:CC:CC:CC")
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info1);
+    shadowCompanionDeviceManager.addAssociation(info2);
+    shadowCompanionDeviceManager.addAssociation(info3);
+
+    shadowCompanionDeviceManager.setAssociationTrusted(2, true);
+
+    assertThat(
+            companionDeviceManager.getMyAssociations().stream()
+                .map(AssociationInfo::getId)
+                .collect(toImmutableList()))
+        .containsExactly(1, 2, 3)
+        .inOrder();
   }
 
   @Test
@@ -363,6 +433,124 @@ public class ShadowCompanionDeviceManagerTest {
   }
 
   @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void testObservingDevicePresence_byAddress() {
+    shadowCompanionDeviceManager.addAssociation(MAC_ADDRESS);
+
+    companionDeviceManager.startObservingDevicePresence(MAC_ADDRESS);
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(MAC_ADDRESS)).isTrue();
+    assertThat(
+            shadowCompanionDeviceManager.isObservingDevicePresence(
+                MAC_ADDRESS.toLowerCase(Locale.ROOT)))
+        .isTrue();
+    assertThat(shadowCompanionDeviceManager.getObservedDeviceAddresses())
+        .containsExactly(MAC_ADDRESS);
+
+    companionDeviceManager.stopObservingDevicePresence(MAC_ADDRESS);
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(MAC_ADDRESS)).isFalse();
+    assertThat(shadowCompanionDeviceManager.getObservedDeviceAddresses()).isEmpty();
+    assertThat(shadowCompanionDeviceManager.getLastStoppedObservingDevicePresenceDeviceAddress())
+        .isEqualTo(MAC_ADDRESS);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void testStopObservingDevicePresence_byAddress_deviceNotAssociated_throwsException() {
+    assertThrows(
+        DeviceNotAssociatedException.class,
+        () -> companionDeviceManager.stopObservingDevicePresence(MAC_ADDRESS));
+    assertThat(shadowCompanionDeviceManager.getLastStoppedObservingDevicePresenceDeviceAddress())
+        .isEqualTo(MAC_ADDRESS);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void testGetLastStoppedObservingDevicePresenceDeviceAddress_notCalled_returnsNull() {
+    assertThat(shadowCompanionDeviceManager.getLastStoppedObservingDevicePresenceDeviceAddress())
+        .isNull();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void testDisassociate_byAddress_clearsObservedPresence() {
+    shadowCompanionDeviceManager.addAssociation(MAC_ADDRESS);
+    companionDeviceManager.startObservingDevicePresence(MAC_ADDRESS);
+
+    companionDeviceManager.disassociate(MAC_ADDRESS);
+
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(MAC_ADDRESS)).isFalse();
+    assertThat(shadowCompanionDeviceManager.getObservedDeviceAddresses()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.BAKLAVA)
+  public void testObservingDevicePresence_byRequest() {
+    int associationId = 1;
+    AssociationInfo info =
+        AssociationInfoBuilder.newBuilder()
+            .setId(associationId)
+            .setDeviceMacAddress(MAC_ADDRESS)
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info);
+    ObservingDevicePresenceRequest request =
+        new ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build();
+
+    companionDeviceManager.startObservingDevicePresence(request);
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(associationId)).isTrue();
+    assertThat(shadowCompanionDeviceManager.getObservedAssociationIds())
+        .containsExactly(associationId);
+
+    companionDeviceManager.stopObservingDevicePresence(request);
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(associationId)).isFalse();
+    assertThat(shadowCompanionDeviceManager.getObservedAssociationIds()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.BAKLAVA)
+  public void testDisassociate_byId_clearsObservedPresence() {
+    int associationId = 1;
+    AssociationInfo info =
+        AssociationInfoBuilder.newBuilder()
+            .setId(associationId)
+            .setDeviceMacAddress(MAC_ADDRESS)
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info);
+    ObservingDevicePresenceRequest request =
+        new ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build();
+    companionDeviceManager.startObservingDevicePresence(MAC_ADDRESS);
+    companionDeviceManager.startObservingDevicePresence(request);
+
+    companionDeviceManager.disassociate(associationId);
+
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(MAC_ADDRESS)).isFalse();
+    assertThat(shadowCompanionDeviceManager.getObservedDeviceAddresses()).isEmpty();
+    assertThat(shadowCompanionDeviceManager.isObservingDevicePresence(associationId)).isFalse();
+    assertThat(shadowCompanionDeviceManager.getObservedAssociationIds()).isEmpty();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.BAKLAVA)
+  public void testClearAssociations_clearsAssociationsAndObservedPresence() {
+    int associationId = 1;
+    AssociationInfo info =
+        AssociationInfoBuilder.newBuilder()
+            .setId(associationId)
+            .setDeviceMacAddress(MAC_ADDRESS)
+            .build();
+    shadowCompanionDeviceManager.addAssociation(info);
+    ObservingDevicePresenceRequest request =
+        new ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build();
+    companionDeviceManager.startObservingDevicePresence(MAC_ADDRESS);
+    companionDeviceManager.startObservingDevicePresence(request);
+
+    shadowCompanionDeviceManager.clearAssociations();
+
+    assertThat(companionDeviceManager.getMyAssociations()).isEmpty();
+    assertThat(shadowCompanionDeviceManager.getObservedDeviceAddresses()).isEmpty();
+    assertThat(shadowCompanionDeviceManager.getObservedAssociationIds()).isEmpty();
+  }
+
+  @Test
   @Config(minSdk = VERSION_CODES.TIRAMISU)
   public void
       testGetLastObservingDevicePresenceDeviceAddress_startObservingDevicePresenceNotCalled_returnsNull() {
@@ -519,6 +707,77 @@ public class ShadowCompanionDeviceManagerTest {
     companionDeviceManager.detachSystemDataTransport(id);
     assertThat(shadowCompanionDeviceManager.getAttachedInputStream(id)).isNull();
     assertThat(shadowCompanionDeviceManager.getAttachedOutputStream(id)).isNull();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testAttachSystemDataTransport_withInjectedException_throws() {
+    shadowCompanionDeviceManager.setAttachSystemDataTransportException(
+        1, new IllegalStateException("Transport failed"));
+
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                companionDeviceManager.attachSystemDataTransport(
+                    1, new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream()));
+
+    assertThat(thrown).hasMessageThat().isEqualTo("Transport failed");
+    assertThat(shadowCompanionDeviceManager.getAttachedInputStream(1)).isNull();
+    assertThat(shadowCompanionDeviceManager.getAttachedOutputStream(1)).isNull();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testAttachSystemDataTransport_clearInjectedException_succeeds() {
+    InputStream inputStream = new ByteArrayInputStream(new byte[] {0x01});
+    OutputStream outputStream = new ByteArrayOutputStream();
+    shadowCompanionDeviceManager.setAttachSystemDataTransportException(
+        1, new IllegalStateException("Transport failed"));
+    shadowCompanionDeviceManager.setAttachSystemDataTransportException(1, null);
+
+    companionDeviceManager.attachSystemDataTransport(1, inputStream, outputStream);
+
+    assertThat(shadowCompanionDeviceManager.getAttachedInputStream(1))
+        .isSameInstanceAs(inputStream);
+    assertThat(shadowCompanionDeviceManager.getAttachedOutputStream(1))
+        .isSameInstanceAs(outputStream);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDetachSystemDataTransport_withInjectedException_throws() {
+    InputStream inputStream = new ByteArrayInputStream(new byte[] {0x01});
+    OutputStream outputStream = new ByteArrayOutputStream();
+    companionDeviceManager.attachSystemDataTransport(1, inputStream, outputStream);
+    shadowCompanionDeviceManager.setDetachSystemDataTransportException(
+        1, new IllegalStateException("Detach failed"));
+
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class, () -> companionDeviceManager.detachSystemDataTransport(1));
+
+    assertThat(thrown).hasMessageThat().isEqualTo("Detach failed");
+    assertThat(shadowCompanionDeviceManager.getAttachedInputStream(1))
+        .isSameInstanceAs(inputStream);
+    assertThat(shadowCompanionDeviceManager.getAttachedOutputStream(1))
+        .isSameInstanceAs(outputStream);
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  public void testDetachSystemDataTransport_clearInjectedException_succeeds() {
+    InputStream inputStream = new ByteArrayInputStream(new byte[] {0x01});
+    OutputStream outputStream = new ByteArrayOutputStream();
+    companionDeviceManager.attachSystemDataTransport(1, inputStream, outputStream);
+    shadowCompanionDeviceManager.setDetachSystemDataTransportException(
+        1, new IllegalStateException("Detach failed"));
+    shadowCompanionDeviceManager.setDetachSystemDataTransportException(1, null);
+
+    companionDeviceManager.detachSystemDataTransport(1);
+
+    assertThat(shadowCompanionDeviceManager.getAttachedInputStream(1)).isNull();
+    assertThat(shadowCompanionDeviceManager.getAttachedOutputStream(1)).isNull();
   }
 
   @Test

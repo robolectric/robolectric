@@ -1,5 +1,7 @@
 package org.robolectric.android.controller;
 
+import static android.content.pm.PackageManager.PERMISSION_DENIED;
+import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static com.google.common.truth.Truth.assertThat;
 import static org.robolectric.Shadows.shadowOf;
@@ -7,11 +9,14 @@ import static org.robolectric.annotation.LooperMode.Mode.LEGACY;
 import static org.robolectric.shadows.ShadowLooper.shadowMainLooper;
 
 import android.app.Service;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.List;
@@ -184,5 +189,53 @@ public class ServiceControllerTest {
       // This is meant to emulate the behavior of Activity.runOnUiThread();
       handler.post(action);
     }
+  }
+
+  @Test
+  public void buildService_grantsUriPermissionsFromIntentDataAndClipData() {
+    Uri dataUri = Uri.parse("content://com.example.provider/doc/1");
+    Uri clipUri = Uri.parse("content://com.example.provider/doc/2");
+    Uri unrelatedUri = Uri.parse("content://com.example.provider/doc/other");
+
+    Intent serviceIntent =
+        new Intent(Intent.ACTION_VIEW, dataUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    serviceIntent.setClipData(ClipData.newRawUri("clip", clipUri));
+
+    MyService service =
+        Robolectric.buildService(MyService.class, serviceIntent).create().startCommand(0, 1).get();
+
+    assertThat(
+            service.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            service.checkUriPermission(
+                clipUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_GRANTED);
+    assertThat(
+            service.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+    assertThat(
+            service.checkUriPermission(
+                unrelatedUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
+  }
+
+  @Test
+  public void buildService_withoutGrantFlags_doesNotGrantUriPermission() {
+    Uri dataUri = Uri.parse("content://com.example.provider/doc/ungranted");
+    Intent serviceIntent = new Intent(Intent.ACTION_VIEW, dataUri);
+
+    MyService service =
+        Robolectric.buildService(MyService.class, serviceIntent).create().startCommand(0, 1).get();
+
+    assertThat(
+            service.checkUriPermission(
+                dataUri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        .isEqualTo(PERMISSION_DENIED);
   }
 }
