@@ -102,6 +102,7 @@ class SimulatorPlugin : Plugin<Project> {
         "-Drobolectric.useEmbeddedViewRoot=true",
         "-Drobolectric.windowManager.useRequestedSize=true",
         "-Drobolectric.bindRealServices=true",
+        "-Drobolectric.startRealActivities=true",
         "-Drobolectric.installDefaultUncaughtExceptionHandler=true",
       )
 

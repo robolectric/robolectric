@@ -56,6 +56,11 @@ public class SimulatorIntegrationTest {
     assertThat(waitForCenterColor(Color.GREEN)).isNotNull();
     pressKey(KeyEvent.VK_SPACE);
     assertThat(waitForCenterColor(Color.YELLOW)).isNotNull();
+    pressKey(KeyEvent.VK_ENTER);
+    BufferedImage secondCapture = waitForCenterColor(Color.CYAN);
+    assertThat(secondCapture).isNotNull();
+    click(secondCapture.getWidth() / 2, secondCapture.getHeight() / 2);
+    assertThat(waitForCenterColor(Color.YELLOW)).isNotNull();
   }
 
   /** Clicks the panel the way Swing reports a click to its mouse listeners. */

@@ -50,6 +50,8 @@ tasks.named("processTestResources") { dependsOn(bundleJars) }
 tasks.named<Test>("test") {
   // A simulator never returns, so give each test class its own JVM.
   forkEvery = 1
-  // As the simulator Gradle plugin does. The test app binds to its own service.
+  // As the simulator Gradle plugin does. The test app binds to its own service and launches a
+  // second activity.
   systemProperty("robolectric.bindRealServices", "true")
+  systemProperty("robolectric.startRealActivities", "true")
 }

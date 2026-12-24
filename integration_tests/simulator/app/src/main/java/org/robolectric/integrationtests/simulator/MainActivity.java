@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     if (keyCode == KeyEvent.KEYCODE_SPACE) {
       layout.setBackgroundColor(Color.YELLOW);
       return true;
+    } else if (keyCode == KeyEvent.KEYCODE_ENTER) {
+      startActivity(new Intent(this, SecondActivity.class));
+      return true;
     }
     return super.onKeyUp(keyCode, event);
   }
