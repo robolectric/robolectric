@@ -14,6 +14,7 @@ import static android.provider.Settings.Secure.LOCATION_PROVIDERS_ALLOWED;
 import static androidx.test.ext.truth.location.LocationCorrespondences.equality;
 import static androidx.test.ext.truth.location.LocationSubject.assertThat;
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -162,6 +163,127 @@ public class ShadowLocationManagerTest {
 
     p = locationManager.getProvider("noProvider");
     assertThat(p).isNull();
+  }
+
+  @Test
+  public void addTestProvider_addsADisabledProvider() {
+    addTestProvider(MY_PROVIDER);
+
+    LocationProvider provider = locationManager.getProvider(MY_PROVIDER);
+    assertThat(provider.requiresNetwork()).isTrue();
+    assertThat(provider.requiresSatellite()).isFalse();
+    assertThat(provider.getAccuracy()).isEqualTo(Criteria.ACCURACY_FINE);
+    assertThat(locationManager.isProviderEnabled(MY_PROVIDER)).isFalse();
+
+    locationManager.setTestProviderEnabled(MY_PROVIDER, true);
+    assertThat(locationManager.isProviderEnabled(MY_PROVIDER)).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = VERSION_CODES.S)
+  public void addTestProvider_withProviderProperties() {
+    android.location.provider.ProviderProperties properties =
+        new android.location.provider.ProviderProperties.Builder()
+            .setHasAltitudeSupport(true)
+            .build();
+
+    locationManager.addTestProvider(MY_PROVIDER, properties);
+
+    assertThat(locationManager.getProviderProperties(MY_PROVIDER)).isEqualTo(properties);
+  }
+
+  @Test
+  public void setTestProviderLocation_deliversAMockLocation() {
+    addTestProvider(GPS_PROVIDER);
+    locationManager.setTestProviderEnabled(GPS_PROVIDER, true);
+    List<Location> received = new ArrayList<>();
+    locationManager.requestLocationUpdates(
+        GPS_PROVIDER, 0, 0, received::add, Looper.getMainLooper());
+    Location location = createCompleteLocation(GPS_PROVIDER);
+
+    locationManager.setTestProviderLocation(GPS_PROVIDER, location);
+    shadowOf(Looper.getMainLooper()).idle();
+
+    assertThat(received).hasSize(1);
+    assertThat(received.get(0).getLatitude()).isEqualTo(location.getLatitude());
+    assertThat(received.get(0).isFromMockProvider()).isTrue();
+    assertThat(location.isFromMockProvider()).isFalse();
+    assertThat(locationManager.getLastKnownLocation(GPS_PROVIDER).getLatitude())
+        .isEqualTo(location.getLatitude());
+  }
+
+  @Test
+  public void setTestProviderLocation_disabledProvider_ignoresTheLocation() {
+    addTestProvider(GPS_PROVIDER);
+    TestLocationListener listener = new TestLocationListener();
+    locationManager.requestLocationUpdates(GPS_PROVIDER, 0, 0, listener, Looper.getMainLooper());
+
+    locationManager.setTestProviderLocation(GPS_PROVIDER, createCompleteLocation(GPS_PROVIDER));
+    locationManager.setTestProviderEnabled(GPS_PROVIDER, true);
+    shadowOf(Looper.getMainLooper()).idle();
+
+    assertThat(listener.locations).isEmpty();
+    assertThat(locationManager.getLastKnownLocation(GPS_PROVIDER)).isNull();
+  }
+
+  @Test
+  public void removeTestProvider_restoresTheProviderItReplaced() {
+    addTestProvider(GPS_PROVIDER);
+    assertThat(locationManager.isProviderEnabled(GPS_PROVIDER)).isFalse();
+    assertThat(locationManager.getProvider(GPS_PROVIDER).requiresSatellite()).isFalse();
+    locationManager.setTestProviderEnabled(GPS_PROVIDER, true);
+    locationManager.setTestProviderLocation(GPS_PROVIDER, createCompleteLocation(GPS_PROVIDER));
+    assertThat(locationManager.getLastKnownLocation(GPS_PROVIDER)).isNotNull();
+
+    locationManager.removeTestProvider(GPS_PROVIDER);
+
+    assertThat(locationManager.isProviderEnabled(GPS_PROVIDER)).isTrue();
+    assertThat(locationManager.getProvider(GPS_PROVIDER).requiresSatellite()).isTrue();
+    assertThat(locationManager.getLastKnownLocation(GPS_PROVIDER)).isNull();
+  }
+
+  @Test
+  public void removeTestProvider_removesAProviderThatReplacedNone() {
+    addTestProvider(MY_PROVIDER);
+
+    locationManager.removeTestProvider(MY_PROVIDER);
+
+    assertThat(locationManager.getAllProviders()).doesNotContain(MY_PROVIDER);
+  }
+
+  @Test
+  public void setTestProvider_notATestProvider_throws() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> locationManager.setTestProviderEnabled(GPS_PROVIDER, true));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            locationManager.setTestProviderLocation(
+                GPS_PROVIDER, createCompleteLocation(GPS_PROVIDER)));
+  }
+
+  /** The framework refuses a test location that has no accuracy or time. */
+  private static Location createCompleteLocation(String provider) {
+    Location location = createLocation(provider);
+    location.setAccuracy(1);
+    location.setTime(1);
+    location.setElapsedRealtimeNanos(1);
+    return location;
+  }
+
+  private void addTestProvider(String name) {
+    locationManager.addTestProvider(
+        name,
+        /* requiresNetwork= */ true,
+        /* requiresSatellite= */ false,
+        /* requiresCell= */ false,
+        /* hasMonetaryCost= */ false,
+        /* supportsAltitude= */ true,
+        /* supportsSpeed= */ true,
+        /* supportsBearing= */ true,
+        Criteria.POWER_LOW,
+        Criteria.ACCURACY_FINE);
   }
 
   @Test
