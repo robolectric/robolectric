@@ -10,7 +10,6 @@ import org.junit.runner.RunWith;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
-import org.robolectric.shadows.ShadowCursorWrapper;
 
 /**
  * Parameterized tests using custom shadow classes.
@@ -45,21 +44,19 @@ public final class ParameterizedRobolectricTestRunnerConfigTest {
   }
 
   @Implements(CursorWrapper.class)
-  public static class ShadowCursorWrapper1 extends ShadowCursorWrapper {
+  public static class ShadowCursorWrapper1 {
 
     @Implementation
-    @Override
-    public int getType(int columnIndex) {
+    protected int getType(int columnIndex) {
       return 1;
     }
   }
 
   @Implements(CursorWrapper.class)
-  public static class ShadowCursorWrapperEcho extends ShadowCursorWrapper {
+  public static class ShadowCursorWrapperEcho {
 
     @Implementation
-    @Override
-    public int getType(int columnIndex) {
+    protected int getType(int columnIndex) {
       return columnIndex;
     }
   }
