@@ -28,8 +28,12 @@ import org.robolectric.util.reflector.Direct.DirectFormat;
 class ReflectorClassWriter extends ClassWriter {
 
   private static final Type OBJECT_TYPE = Type.getType(Object.class);
+  private static final Type FACTORY_TYPE = Type.getType(ReflectorFactory.class);
   private static final org.objectweb.asm.commons.Method OBJECT_INIT =
       new org.objectweb.asm.commons.Method("<init>", Type.VOID_TYPE, new Type[0]);
+  private static final org.objectweb.asm.commons.Method FACTORY$CREATE_REFLECTOR =
+      new org.objectweb.asm.commons.Method(
+          "createReflector", OBJECT_TYPE, new Type[] {OBJECT_TYPE});
 
   private static final Handle LINK_METHOD = linker("linkMethod", Class.class, MethodType.class);
   private static final Handle LINK_CONSTRUCTOR =
@@ -79,11 +83,13 @@ class ReflectorClassWriter extends ClassWriter {
         reflectorType.getInternalName(),
         null,
         OBJECT_TYPE.getInternalName(),
-        new String[] {iType.getInternalName()});
+        new String[] {iType.getInternalName(), FACTORY_TYPE.getInternalName()});
 
     writeTargetField();
 
     writeConstructor();
+
+    writeCreateReflector();
 
     for (Method method : iClass.getMethods()) {
       if (method.isDefault()) continue;
@@ -120,6 +126,23 @@ class ReflectorClassWriter extends ClassWriter {
 
     init.returnValue();
     init.endMethod();
+  }
+
+  /** Implements {@link ReflectorFactory}. */
+  private void writeCreateReflector() {
+    // pseudocode:
+    //   return new Reflector((Target) arg0);
+    GeneratorAdapter create =
+        new GeneratorAdapter(ACC_PUBLIC, FACTORY$CREATE_REFLECTOR, null, null, this);
+    create.newInstance(reflectorType);
+    create.dup();
+    create.loadArg(0);
+    create.checkCast(targetType);
+    create.invokeConstructor(
+        reflectorType,
+        new org.objectweb.asm.commons.Method("<init>", Type.VOID_TYPE, new Type[] {targetType}));
+    create.returnValue();
+    create.endMethod();
   }
 
   /** Generates bytecode for a setter or getter method. */
