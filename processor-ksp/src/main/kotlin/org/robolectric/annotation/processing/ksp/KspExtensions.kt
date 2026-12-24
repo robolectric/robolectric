@@ -11,6 +11,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
 import java.util.Locale
+import org.robolectric.annotation.processing.ShadowInfo
 
 internal const val IMPLEMENTS_ANNOTATION = "org.robolectric.annotation.Implements"
 private const val RESETTER_ANNOTATION = "org.robolectric.annotation.Resetter"
@@ -20,67 +21,36 @@ private const val DEFAULT_SHADOW_PICKER =
 private const val DEFAULT_SHADOW_PICKER_BINARY =
   "org.robolectric.annotation.Implements\$DefaultShadowPicker"
 
-/** Collects direct (top-level `@JvmStatic`) `@Resetter` methods from [this] declaration. */
-internal fun KSClassDeclaration.directStaticResetters(
-  shadowInfo: ShadowInfo,
-  logger: KSPLogger,
-): List<ResetterInfo> =
-  getDeclaredFunctions()
-    .filter { it.hasAnnotation(RESETTER_ANNOTATION) }
-    .filter { function ->
-      // Error rather than throw, matching the javac ResetterValidator.
-      val isStatic = function.modifiers.contains(Modifier.JAVA_STATIC)
-      if (!isStatic) {
-        logger.error("@Resetter methods must be static", function)
-      }
-      isStatic
-    }
-    .map { function ->
-      ResetterInfo(
-        methodCall = "${shadowInfo.shadowBinaryName}.${function.simpleName.asString()}();",
-        minSdk = shadowInfo.minSdk,
-        maxSdk = shadowInfo.maxSdk,
-        shadowClassName = shadowInfo.shadowBinaryName,
-        actualBinaryName = shadowInfo.actualName,
-      )
-    }
-    .toList()
-
-/** Collects `@JvmStatic @Resetter` methods from the companion object of [this] declaration. */
-internal fun KSClassDeclaration.companionObjectResetters(
-  shadowInfo: ShadowInfo,
-): List<ResetterInfo> =
-  declarations
-    .filterIsInstance<KSClassDeclaration>()
-    .filter { it.isCompanionObject }
-    .flatMap { companion ->
-      companion
-        .getDeclaredFunctions()
-        .filter { it.hasAnnotation(RESETTER_ANNOTATION) && it.hasAnnotation(JVM_STATIC_ANNOTATION) }
-        .map { function ->
-          ResetterInfo(
-            methodCall = "${shadowInfo.shadowBinaryName}.${function.simpleName.asString()}();",
-            minSdk = shadowInfo.minSdk,
-            maxSdk = shadowInfo.maxSdk,
-            shadowClassName = shadowInfo.shadowBinaryName,
-            actualBinaryName = shadowInfo.actualName,
-          )
-        }
-    }
-    .toList()
+/**
+ * Returns the names of the `@Resetter` methods of [this] declaration: static methods of a Java
+ * class, and `@JvmStatic` methods of a Kotlin companion object.
+ */
+internal fun KSClassDeclaration.resetters(logger: KSPLogger): List<String> {
+  val direct = getDeclaredFunctions().filter { it.hasAnnotation(RESETTER_ANNOTATION) }
+  val (static, nonStatic) = direct.partition { Modifier.JAVA_STATIC in it.modifiers }
+  // Error rather than throw, matching the javac ResetterValidator.
+  nonStatic.forEach { logger.error("@Resetter methods must be static", it) }
+  val companion =
+    declarations
+      .filterIsInstance<KSClassDeclaration>()
+      .filter { it.isCompanionObject }
+      .flatMap { it.getDeclaredFunctions() }
+      .filter { it.hasAnnotation(RESETTER_ANNOTATION) && it.hasAnnotation(JVM_STATIC_ANNOTATION) }
+  return (static + companion).map { it.simpleName.asString() }
+}
 
 /**
  * Returns a [ShadowInfo] for this `@Implements`-annotated class, or `null` if no shadowed type is
  * specified.
  *
  * The shadowed class may be given as a `Class` literal (`value`) or, for hidden classes, as a
- * binary-name string (`className`). [ShadowInfo.actualName] is normalized to the binary name
+ * binary-name string (`className`). [ShadowInfo.actualBinaryName] is normalized to the binary name
  * (`$`-separated for nested classes); a `className` that does not resolve on the processor
  * classpath falls back to the raw string, as in the javac processor, so shadows of classes absent
  * from the compile-time SDK still register.
  */
 @Suppress("ReturnCount")
-internal fun KSClassDeclaration.toShadowInfo(resolver: Resolver): ShadowInfo? {
+internal fun KSClassDeclaration.toShadowInfo(resolver: Resolver, logger: KSPLogger): ShadowInfo? {
   val implementsAnnotation = findAnnotation(IMPLEMENTS_ANNOTATION) ?: return null
   val className = implementsAnnotation.typedArgument("className", "")
   val actualDeclaration =
@@ -92,21 +62,26 @@ internal fun KSClassDeclaration.toShadowInfo(resolver: Resolver): ShadowInfo? {
   val actualName = actualDeclaration?.binaryName() ?: className.ifBlank { null } ?: return null
 
   val shadowPickerBinaryName = implementsAnnotation.typeDeclaration("shadowPicker")?.binaryName()
-  return ShadowInfo(
-    actualName = actualName,
-    shadowBinaryName = binaryName(),
-    shadowPickerBinaryName =
+  return ShadowInfo.builder()
+    .setActualBinaryName(actualName)
+    .setActualPackage(actualName.substringBeforeLast('.', "").ifBlank { null })
+    .setShadowBinaryName(binaryName())
+    .setPickerBinaryName(
       shadowPickerBinaryName.takeUnless {
         it.isNullOrBlank() ||
           it == DEFAULT_SHADOW_PICKER ||
           it == DEFAULT_SHADOW_PICKER_BINARY ||
           it == "kotlin.Unit"
       },
-    isInAndroidSdk = implementsAnnotation.typedArgument("isInAndroidSdk", defaultValue = true),
-    minSdk = implementsAnnotation.typedArgument("minSdk", -1),
-    maxSdk = implementsAnnotation.typedArgument("maxSdk", -1),
-    actualIsPublic = actualDeclaration?.isPublic() == true,
-  )
+    )
+    .setMinSdk(implementsAnnotation.typedArgument("minSdk", -1))
+    .setMaxSdk(implementsAnnotation.typedArgument("maxSdk", -1))
+    .setHasShadowOf(
+      implementsAnnotation.typedArgument("isInAndroidSdk", defaultValue = true) &&
+        actualDeclaration?.isPublic() == true,
+    )
+    .setResetters(resetters(logger))
+    .build()
 }
 
 private fun KSAnnotated.hasAnnotation(annotationName: String): Boolean =

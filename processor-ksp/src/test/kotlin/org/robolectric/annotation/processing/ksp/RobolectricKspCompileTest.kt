@@ -15,8 +15,8 @@ import org.junit.runners.JUnit4
 /**
  * Full-pipeline compile tests for the KSP processor using kctfork. These tests feed actual
  * Kotlin/Java source through the KSP processor and verify the generated output, covering annotation
- * parsing, resetter collection, error handling, and edge cases that cannot be tested by the
- * unit-level [RobolectricKspProcessorTest].
+ * parsing, resetter collection, error handling, and edge cases. The generator itself is tested in
+ * the `processor` module.
  */
 @OptIn(ExperimentalCompilerApi::class)
 @RunWith(JUnit4::class)
@@ -149,8 +149,8 @@ class RobolectricKspCompileTest {
     assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.OK)
 
     val content = result.shadowsJavaContent()
-    assertThat(content).contains("com.test.shadows.Bar")
-    assertThat(content).contains("com.test.shadows.ShadowBar")
+    assertThat(content).contains("import com.test.shadows.Bar;")
+    assertThat(content).contains("public static ShadowBar shadowOf(Bar actual)")
   }
 
   // ---------------------------------------------------------------------------

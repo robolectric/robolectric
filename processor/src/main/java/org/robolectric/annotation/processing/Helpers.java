@@ -187,26 +187,4 @@ public class Helpers {
     }
     message.append(">");
   }
-
-  TypeMirror findInterface(TypeElement shadowPickerType, Class<?> interfaceClass) {
-    TypeMirror shadowPickerMirror = elements.getTypeElement(interfaceClass.getName()).asType();
-    for (TypeMirror typeMirror : shadowPickerType.getInterfaces()) {
-      if (types.isSameType(types.erasure(typeMirror), types.erasure(shadowPickerMirror))) {
-        return typeMirror;
-      }
-    }
-    return null;
-  }
-
-  public Element getPackageElement(String packageName) {
-    return elements.getPackageElement(packageName);
-  }
-
-  public Element asElement(TypeMirror typeMirror) {
-    return types.asElement(typeMirror);
-  }
-
-  public TypeElement getTypeElement(String className) {
-    return elements.getTypeElement(className);
-  }
 }

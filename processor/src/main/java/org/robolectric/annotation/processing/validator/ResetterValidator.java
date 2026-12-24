@@ -17,8 +17,8 @@ public class ResetterValidator extends FoundOnImplementsValidator {
 
   private final Map<TypeElement, ExecutableElement> resetterMethodsByClass = new HashMap<>();
 
-  public ResetterValidator(RobolectricModel.Builder modelBuilder, ProcessingEnvironment env) {
-    super(modelBuilder, env, "org.robolectric.annotation.Resetter");
+  public ResetterValidator(RobolectricModel model, ProcessingEnvironment env) {
+    super(model, env, "org.robolectric.annotation.Resetter");
   }
 
   @Override
@@ -52,7 +52,7 @@ public class ResetterValidator extends FoundOnImplementsValidator {
       }
       if (!error) {
         resetterMethodsByClass.put(parent, elem);
-        modelBuilder.addResetter(parent, elem);
+        model.addResetter(parent, elem);
       }
     }
     return null;

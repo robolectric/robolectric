@@ -20,7 +20,8 @@ import org.robolectric.annotation.Implements;
 @Implements(
     value = AssetManager.class,
     minSdk = UPSIDE_DOWN_CAKE,
-    shadowPicker = ShadowAssetManager.Picker.class)
+    shadowPicker = ShadowAssetManager.Picker.class,
+    isInAndroidSdk = false)
 @SuppressWarnings("NewApi")
 public class ShadowArscAssetManager14 extends ShadowArscAssetManager10 {
 
