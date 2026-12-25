@@ -1502,7 +1502,7 @@ public class ShadowPackageManager {
     synchronized (lock) {
       String apkPath = unreadManifestProperties.remove(packageName);
       if (apkPath != null) {
-        for (Object property : ManifestProperties.forApk(apkPath, packageName)) {
+        for (Object property : ParsedManifest.forApk(apkPath).properties) {
           PackageManager.Property p = (PackageManager.Property) property;
           // A property added by the test wins over the manifest's.
           properties.putIfAbsent(propertyKey(p.getPackageName(), p.getClassName(), p.getName()), p);
