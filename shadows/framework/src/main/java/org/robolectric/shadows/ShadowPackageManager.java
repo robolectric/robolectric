@@ -28,6 +28,7 @@ import static android.content.pm.PackageManager.SIGNATURE_NEITHER_SIGNED;
 import static android.content.pm.PackageManager.SIGNATURE_NO_MATCH;
 import static android.content.pm.PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
 import static android.content.pm.PackageManager.VERIFICATION_ALLOW;
+import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static com.google.common.collect.ImmutableList.toImmutableList;
@@ -928,6 +929,16 @@ public class ShadowPackageManager {
       appInfo.targetSdkVersion = RuntimeEnvironment.getApiLevel();
     }
     appInfo.flags |= ApplicationInfo.FLAG_INSTALLED;
+    if (RuntimeEnvironment.getApiLevel() >= O) {
+      if (packageInfo.splitNames != null && appInfo.splitNames == null) {
+        appInfo.splitNames = packageInfo.splitNames.clone();
+      } else if (appInfo.splitNames != null && packageInfo.splitNames == null) {
+        packageInfo.splitNames = appInfo.splitNames.clone();
+      }
+    }
+    if (appInfo.splitSourceDirs != null && appInfo.splitPublicSourceDirs == null) {
+      appInfo.splitPublicSourceDirs = appInfo.splitSourceDirs.clone();
+    }
     ComponentInfo[][] componentInfoArrays =
         new ComponentInfo[][] {
           packageInfo.activities,
