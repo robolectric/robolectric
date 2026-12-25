@@ -558,7 +558,6 @@ public class AndroidTestEnvironment implements TestEnvironment {
       // Preload fonts resources
       FontsContract.setApplicationContextForResources(application);
     }
-    registerBroadcastReceivers(application, appManifest, loadedApk);
 
     appResources.updateConfiguration(androidConfiguration, Bootstrap.getDisplayMetrics());
 
@@ -592,6 +591,10 @@ public class AndroidTestEnvironment implements TestEnvironment {
         .measure(
             "application onCreate()",
             () -> androidInstrumentation.callApplicationOnCreate(application));
+
+    // Register manifest broadcast receivers after Application.onCreate() so receiver constructors
+    // can safely access state initialized during onCreate().
+    registerBroadcastReceivers(application, appManifest, loadedApk);
 
     return application;
   }

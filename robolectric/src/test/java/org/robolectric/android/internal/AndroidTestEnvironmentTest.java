@@ -2,11 +2,13 @@ package org.robolectric.android.internal;
 
 import static android.os.Build.VERSION_CODES.BAKLAVA;
 import static android.os.Build.VERSION_CODES.O;
+import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static com.google.common.truth.Truth.assertThat;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
 import static org.robolectric.Shadows.shadowOf;
 import static org.robolectric.annotation.ConscryptMode.Mode.OFF;
@@ -14,7 +16,9 @@ import static org.robolectric.annotation.ConscryptMode.Mode.ON;
 import static org.robolectric.annotation.LooperMode.Mode.LEGACY;
 
 import android.app.Activity;
+import android.app.AppComponentFactory;
 import android.app.Application;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
@@ -40,6 +44,8 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -58,6 +64,8 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.annotation.Nullable;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
 import javax.net.ssl.HostnameVerifier;
@@ -69,6 +77,7 @@ import org.bouncycastle.crypto.macs.HMac;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.BootstrapDeferringRobolectricTestRunner;
 import org.robolectric.BootstrapDeferringRobolectricTestRunner.BootstrapWrapperI;
@@ -107,6 +116,7 @@ import org.robolectric.util.ReflectionHelpers;
 public class AndroidTestEnvironmentTest {
 
   @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
+  @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @RoboInject BootstrapWrapperI bootstrapWrapper;
 
@@ -497,6 +507,155 @@ public class AndroidTestEnvironmentTest {
       Map<String, ContentProvider> providers =
           ReflectionHelpers.getStaticField(ShadowContentResolver.class, "providers");
       providersAtOnCreate = new HashMap<>(providers);
+    }
+  }
+
+  @Test
+  @Config(application = BroadcastReceiverLifecycleApplication.class)
+  @LazyApplication(LazyLoad.OFF)
+  public void setUpApplicationState_registersBroadcastReceiversAfterOnCreate() throws IOException {
+    checkRegistersBroadcastReceiversAfterOnCreate(
+        /* appComponentFactoryClassName= */ null, /* isLazy= */ false);
+  }
+
+  @Test
+  @Config(application = BroadcastReceiverLifecycleApplication.class)
+  @LazyApplication(LazyLoad.ON)
+  public void setUpApplicationState_lazyApplication_registersBroadcastReceiversAfterOnCreate()
+      throws IOException {
+    checkRegistersBroadcastReceiversAfterOnCreate(
+        /* appComponentFactoryClassName= */ null, /* isLazy= */ true);
+  }
+
+  @Test
+  @Config(application = BroadcastReceiverLifecycleApplication.class, minSdk = P)
+  public void setUpApplicationState_appComponentFactory_registersBroadcastReceiversAfterOnCreate()
+      throws IOException {
+    checkRegistersBroadcastReceiversAfterOnCreate(
+        BroadcastReceiverLifecycleAppComponentFactory.class.getName(), /* isLazy= */ false);
+  }
+
+  private void checkRegistersBroadcastReceiversAfterOnCreate(
+      @Nullable String appComponentFactoryClassName, boolean isLazy) throws IOException {
+    BroadcastReceiverLifecycleApplication.events = new ArrayList<>();
+    BroadcastReceiverLifecycleApplication.initializedInOnCreate = null;
+    BroadcastReceiverLifecycleApplication.hasLifecycleReceiverAtOnCreate = true;
+    LifecycleRecordingReceiver.receivedIntents.clear();
+
+    String action = "org.robolectric.ACTION_LIFECYCLE_TEST";
+    String appFactoryAttr =
+        appComponentFactoryClassName != null
+            ? " android:appComponentFactory=\"" + appComponentFactoryClassName + "\""
+            : "";
+    String manifestXml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            + "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n"
+            + "          package=\"org.robolectric\">\n"
+            + "  <application"
+            + appFactoryAttr
+            + ">\n"
+            + "    <receiver android:name=\""
+            + LifecycleRecordingReceiver.class.getName()
+            + "\" android:exported=\"false\">\n"
+            + "      <intent-filter>\n"
+            + "        <action android:name=\""
+            + action
+            + "\"/>\n"
+            + "      </intent-filter>\n"
+            + "    </receiver>\n"
+            + "  </application>\n"
+            + "</manifest>\n";
+    Path manifestFile = temporaryFolder.newFile("receiver-lifecycle-manifest.xml").toPath();
+    Files.writeString(manifestFile, manifestXml, UTF_8);
+    AndroidManifest existingManifest = bootstrapWrapper.getAppManifest();
+    bootstrapWrapper.changeAppManifest(
+        new AndroidManifest(
+            manifestFile,
+            existingManifest.getResDirectory(),
+            existingManifest.getAssetsDirectory(),
+            ImmutableList.of(),
+            existingManifest.getPackageName(),
+            existingManifest.getApkFile(),
+            ImmutableList.of()));
+
+    bootstrapWrapper.callSetUpApplicationState();
+    if (isLazy) {
+      assertThat(BroadcastReceiverLifecycleApplication.events).isEmpty();
+    }
+    Application application = RuntimeEnvironment.getApplication();
+
+    assertThat(BroadcastReceiverLifecycleApplication.hasLifecycleReceiverAtOnCreate).isFalse();
+    if (appComponentFactoryClassName != null) {
+      assertThat(BroadcastReceiverLifecycleApplication.events)
+          .containsExactly(
+              "application.onCreate",
+              "appComponentFactory.instantiateReceiver:ready",
+              "receiver.<init>:ready")
+          .inOrder();
+    } else {
+      assertThat(BroadcastReceiverLifecycleApplication.events)
+          .containsExactly("application.onCreate", "receiver.<init>:ready")
+          .inOrder();
+    }
+    assertThat(hasRegisteredLifecycleReceiver(application)).isTrue();
+
+    application.sendBroadcast(new Intent(action));
+    ShadowLooper.shadowMainLooper().idle();
+    assertThat(LifecycleRecordingReceiver.receivedIntents).hasSize(1);
+    assertThat(LifecycleRecordingReceiver.receivedIntents.get(0).getAction()).isEqualTo(action);
+  }
+
+  private static boolean hasRegisteredLifecycleReceiver(Application application) {
+    for (ShadowApplication.Wrapper wrapper : shadowOf(application).getRegisteredReceivers()) {
+      if (wrapper.getBroadcastReceiver() instanceof LifecycleRecordingReceiver) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Initializes shared state in {@link #onCreate} that manifest receivers read in their ctor. */
+  public static class BroadcastReceiverLifecycleApplication extends Application {
+    static List<String> events = new ArrayList<>();
+    static AtomicReference<String> initializedInOnCreate;
+    static boolean hasLifecycleReceiverAtOnCreate;
+
+    @Override
+    public void onCreate() {
+      super.onCreate();
+      hasLifecycleReceiverAtOnCreate = hasRegisteredLifecycleReceiver(this);
+      initializedInOnCreate = new AtomicReference<>("ready");
+      events.add("application.onCreate");
+    }
+  }
+
+  /**
+   * Manifest-declared receiver that depends on state initialized in {@link Application#onCreate}.
+   */
+  public static class LifecycleRecordingReceiver extends BroadcastReceiver {
+    static final List<Intent> receivedIntents = new ArrayList<>();
+
+    public LifecycleRecordingReceiver() {
+      // Throws NullPointerException if instantiated before Application.onCreate().
+      String state = BroadcastReceiverLifecycleApplication.initializedInOnCreate.get();
+      BroadcastReceiverLifecycleApplication.events.add("receiver.<init>:" + state);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+      receivedIntents.add(intent);
+    }
+  }
+
+  /** AppComponentFactory that depends on state initialized in {@link Application#onCreate}. */
+  public static class BroadcastReceiverLifecycleAppComponentFactory extends AppComponentFactory {
+    @Override
+    public BroadcastReceiver instantiateReceiver(ClassLoader cl, String className, Intent intent)
+        throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+      String state = BroadcastReceiverLifecycleApplication.initializedInOnCreate.get();
+      BroadcastReceiverLifecycleApplication.events.add(
+          "appComponentFactory.instantiateReceiver:" + state);
+      return super.instantiateReceiver(cl, className, intent);
     }
   }
 
