@@ -618,6 +618,7 @@ public class ActivityController<T extends Activity>
         int theme = shadowContextThemeWrapper.callGetThemeResId();
 
         // Setup controller for the new activity
+        ((ShadowActivity) extract(recreatedActivity)).retainRequestedOrientation(component);
         attached = false;
         component = recreatedActivity;
         this.activityReflector = activityReflector;
@@ -792,7 +793,9 @@ public class ActivityController<T extends Activity>
     Bundle recreatedActivityOptions = getRecreatedActivityOptions();
     destroy();
 
-    component = (T) ReflectionHelpers.callConstructor(component.getClass());
+    T recreatedActivity = (T) ReflectionHelpers.callConstructor(component.getClass());
+    ((ShadowActivity) extract(recreatedActivity)).retainRequestedOrientation(component);
+    component = recreatedActivity;
     activityReflector = reflector(org.robolectric.shadows.ActivityReflector.class, component);
     attached = false;
     attach(recreatedActivityOptions, lastNonConfigurationInstances, overrideConfig);
