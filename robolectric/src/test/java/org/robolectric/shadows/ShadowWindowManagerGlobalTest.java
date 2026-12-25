@@ -29,6 +29,8 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.List;
 import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Rule;
@@ -328,5 +330,25 @@ public class ShadowWindowManagerGlobalTest {
     host.setView(view, /* width= */ 100, /* height= */ 100);
     assertThat(host.getView()).isEqualTo(view);
     host.release();
+  }
+
+  @Test
+  @Config(sdk = S)
+  public void windowInsets_areDispatchedOnceWhenTheActivityIsShown() {
+    systemUiForDefaultDisplay().setStatusBarBehavior(STANDARD_STATUS_BAR);
+    List<Integer> statusBarHeights = new ArrayList<>();
+    try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class)) {
+      Activity activity = controller.create().get();
+      View view = new View(activity);
+      view.setOnApplyWindowInsetsListener((v, insets) -> {
+        statusBarHeights.add(insets.getInsets(WindowInsets.Type.statusBars()).top);
+        return insets;
+      });
+      activity.setContentView(view);
+      activity.getWindow().setDecorFitsSystemWindows(false);
+      controller.start().postCreate(null).resume().visible();
+    }
+
+    assertThat(statusBarHeights).containsExactly(24);
   }
 }
