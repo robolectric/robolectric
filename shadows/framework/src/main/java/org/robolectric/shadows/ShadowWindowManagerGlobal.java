@@ -427,6 +427,8 @@ public class ShadowWindowManagerGlobal {
         }
         Rect[] rects = findAll(Rect.class, args);
         int requestedSizeIdx = sdk < S ? 3 : 2;
+        // The overscan insets were between the frame and the content insets until R.
+        int insetsIdx = sdk <= Q ? 2 : 1;
         configureWindowFrames(
             requireNonNull(windowInfo),
             /* inAttrs= */ (WindowManager.LayoutParams) args[sdk <= R ? 2 : 1],
@@ -438,9 +440,9 @@ public class ShadowWindowManagerGlobal {
                         ? windowLayoutResult.frames
                         : findFirst(ClientWindowFrames.class, args))
                     .frame,
-            /* outContentInsets= */ sdk <= R ? rects[2] : null,
-            /* outVisibleInsets= */ sdk <= R ? rects[3] : null,
-            /* outStableInsets= */ sdk <= R ? rects[4] : null,
+            /* outContentInsets= */ sdk <= R ? rects[insetsIdx] : null,
+            /* outVisibleInsets= */ sdk <= R ? rects[insetsIdx + 1] : null,
+            /* outStableInsets= */ sdk <= R ? rects[insetsIdx + 2] : null,
             /* outInsetsState= */ sdk >= Q
                 ? (windowLayoutResult != null
                     ? windowLayoutResult.insetsState
