@@ -470,6 +470,27 @@ public class ShadowContextWrapperTest {
     asyncAssertThat(transcript).containsExactly("Low notified of test");
   }
 
+  @Test
+  public void sendOrderedBroadcast_twiceToOneReceiver_givesEachItsOwnPendingResult() {
+    List<BroadcastReceiver.PendingResult> results = new ArrayList<>();
+    BroadcastReceiver receiver =
+        new BroadcastReceiver() {
+          @Override
+          public void onReceive(Context context, Intent intent) {
+            results.add(goAsync());
+          }
+        };
+    contextWrapper.registerReceiver(receiver, new IntentFilter("test"));
+
+    contextWrapper.sendOrderedBroadcast(new Intent("test"), null);
+    contextWrapper.sendOrderedBroadcast(new Intent("test"), null);
+    shadowOf(Looper.getMainLooper()).idle();
+
+    assertThat(results).hasSize(2);
+    assertThat(results).doesNotContain(null);
+    assertThat(results).containsNoDuplicates();
+  }
+
   private class AsyncReceiver extends BroadcastReceiver {
     private final AtomicReference<PendingResult> reference;
 
