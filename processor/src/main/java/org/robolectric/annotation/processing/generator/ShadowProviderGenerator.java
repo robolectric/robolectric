@@ -38,6 +38,7 @@ public class ShadowProviderGenerator {
           "org.robolectric.shadow.api.Shadow");
 
   private final ImmutableList<ShadowInfo> shadows;
+  private final TreeMap<String, String> binderImplementations;
   private final String shadowPackage;
   private final boolean shouldInstrumentPackages;
   private final int priority;
@@ -45,12 +46,18 @@ public class ShadowProviderGenerator {
   /** Classes to import, by simple name. */
   private final Map<String, String> imports = new HashMap<>();
 
+  /**
+   * @param binderImplementations the binder interface that each {@code @ImplementsBinder} class
+   *     implements, by the name of the class
+   */
   public ShadowProviderGenerator(
       Collection<ShadowInfo> shadows,
+      Map<String, String> binderImplementations,
       String shadowPackage,
       boolean shouldInstrumentPackages,
       int priority) {
     this.shadows = ImmutableList.sortedCopyOf(comparing(ShadowInfo::shadowBinaryName), shadows);
+    this.binderImplementations = new TreeMap<>(binderImplementations);
     this.shadowPackage = shadowPackage;
     this.shouldInstrumentPackages = shouldInstrumentPackages;
     this.priority = priority;
@@ -177,6 +184,19 @@ public class ShadowProviderGenerator {
       writer.println("  @Override");
       writer.println("  public Map<String, String> getShadowPickerMap() {");
       writer.println("    return SHADOW_PICKER_MAP;");
+      writer.println("  }");
+    }
+
+    if (!binderImplementations.isEmpty()) {
+      writer.println();
+      writer.println("  @Override");
+      writer.println("  public Collection<Map.Entry<String, String>> getBinderImplementations() {");
+      writer.println("    List<Map.Entry<String, String>> implementations = new ArrayList<>();");
+      binderImplementations.forEach((implementation, binderInterface) ->
+          writer.printf(
+              "    implementations.add(new AbstractMap.SimpleImmutableEntry<>(\"%s\", \"%s\"));%n",
+              binderInterface, implementation));
+      writer.println("    return implementations;");
       writer.println("  }");
     }
 

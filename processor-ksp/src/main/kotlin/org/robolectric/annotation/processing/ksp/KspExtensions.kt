@@ -4,6 +4,7 @@ import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.Resolver
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -14,6 +15,7 @@ import java.util.Locale
 import org.robolectric.annotation.processing.ShadowInfo
 
 internal const val IMPLEMENTS_ANNOTATION = "org.robolectric.annotation.Implements"
+internal const val IMPLEMENTS_BINDER_ANNOTATION = "org.robolectric.annotation.ImplementsBinder"
 private const val RESETTER_ANNOTATION = "org.robolectric.annotation.Resetter"
 private const val JVM_STATIC_ANNOTATION = "kotlin.jvm.JvmStatic"
 private const val DEFAULT_SHADOW_PICKER =
@@ -84,6 +86,16 @@ internal fun KSClassDeclaration.toShadowInfo(resolver: Resolver, logger: KSPLogg
     .build()
 }
 
+/**
+ * Returns the binder interface of this `@ImplementsBinder` class, or `null` if it isn't an
+ * interface.
+ */
+internal fun KSClassDeclaration.implementedBinderInterface(): String? =
+  findAnnotation(IMPLEMENTS_BINDER_ANNOTATION)
+    ?.typeDeclaration("value")
+    ?.takeIf { it.classKind == ClassKind.INTERFACE }
+    ?.binaryName()
+
 private fun KSAnnotated.hasAnnotation(annotationName: String): Boolean =
   findAnnotation(annotationName) != null
 
@@ -114,7 +126,7 @@ private fun KSAnnotation.typeDeclaration(name: String): KSClassDeclaration? {
   }
 }
 
-private fun KSClassDeclaration.binaryName(): String {
+internal fun KSClassDeclaration.binaryName(): String {
   val nestedNames = mutableListOf<String>()
   var declaration: KSDeclaration? = this
   while (declaration is KSClassDeclaration) {

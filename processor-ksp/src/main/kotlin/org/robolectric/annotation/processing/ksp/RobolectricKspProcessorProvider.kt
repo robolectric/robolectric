@@ -72,10 +72,30 @@ private class RobolectricKspProcessor(private val environment: SymbolProcessorEn
       shadowInfos += shadowInfo
     }
 
-    if (shadowInfos.isNotEmpty() && !generated) {
+    val binderImplementations = mutableMapOf<String, String>()
+    resolver
+      .getSymbolsWithAnnotation(IMPLEMENTS_BINDER_ANNOTATION)
+      .filterIsInstance<KSClassDeclaration>()
+      .forEach { declaration ->
+        declaration.containingFile?.let(sourceFiles::add)
+        val binderInterface = declaration.implementedBinderInterface()
+        if (binderInterface == null) {
+          environment.logger.error("@ImplementsBinder: <value> must be an interface", declaration)
+        } else {
+          binderImplementations[declaration.binaryName()] = binderInterface
+        }
+      }
+
+    if ((shadowInfos.isNotEmpty() || binderImplementations.isNotEmpty()) && !generated) {
       val dependencies = Dependencies(aggregating = true, *sourceFiles.toTypedArray())
       val generator =
-        ShadowProviderGenerator(shadowInfos, shadowPackage, shouldInstrumentPackages, priority)
+        ShadowProviderGenerator(
+          shadowInfos,
+          binderImplementations,
+          shadowPackage,
+          shouldInstrumentPackages,
+          priority,
+        )
       environment.codeGenerator
         .createNewFile(dependencies, shadowPackage, ShadowProviderGenerator.GEN_CLASS, "java")
         .use { it.write(generator.generate().toByteArray()) }
