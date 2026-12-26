@@ -23,6 +23,7 @@ import android.os.Looper;
 import android.util.AttributeSet;
 import android.util.Xml;
 import android.view.View;
+import androidx.test.platform.app.AppComponentFactoryRegistry;
 import java.io.IOException;
 import java.lang.reflect.Modifier;
 import javax.annotation.Nullable;
@@ -488,11 +489,20 @@ public class Robolectric {
     return ReflectionHelpers.callConstructor(activityClass);
   }
 
+  /**
+   * Returns the factory a test registered, for example with {@link
+   * androidx.test.ext.junit.rules.AppComponentFactoryRule}, or else the app's own one, if any.
+   */
   @Nullable
   @RequiresApi(api = P)
+  @SuppressWarnings("RestrictTo")
   private static AppComponentFactory getAppComponentFactory(final LoadedApk loadedApk) {
     if (RuntimeEnvironment.getApiLevel() < P) {
       return null;
+    }
+    AppComponentFactory testFactory = AppComponentFactoryRegistry.getAppComponentFactory();
+    if (testFactory != null) {
+      return testFactory;
     }
     if (loadedApk == null || loadedApk.getApplicationInfo().appComponentFactory == null) {
       return null;
