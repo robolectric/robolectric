@@ -19,6 +19,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.view.Surface;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.google.common.collect.Range;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -146,6 +147,46 @@ public class ShadowNativeRuntimeShaderTest {
     assertThat(Integer.toHexString(drawPixel(shader))).isEqualTo(Integer.toHexString(Color.WHITE));
   }
 
+  @Config(minSdk = TIRAMISU)
+  @Test
+  public void toLinearSrgb_convertsFromSrgb() {
+    RuntimeShader shader =
+        new RuntimeShader(
+            "half4 main(float2 p) {\n"
+                + "  return half4(toLinearSrgb(half3(0.02, 0.5, 1.0)), 1.0);\n"
+                + "}");
+
+    assertPixel(drawPixel(shader), 0, 55, 255);
+  }
+
+  @Config(minSdk = TIRAMISU)
+  @Test
+  public void fromLinearSrgb_convertsToSrgb() {
+    RuntimeShader shader =
+        new RuntimeShader(
+            "half4 main(float2 p) {\n"
+                + "  return half4(fromLinearSrgb(half3(0.002, 0.5, 1.0)), 1.0);\n"
+                + "}");
+
+    assertPixel(drawPixel(shader), 7, 188, 255);
+  }
+
+  /** Newer native code rejects programs that define these functions themselves. */
+  @Config(minSdk = TIRAMISU, maxSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void linearSrgbFunctions_definedByProgram_areUsedByShader() {
+    RuntimeShader shader =
+        new RuntimeShader(
+            "half3 toLinearSrgb(half3 color) { return half3(1.0, 0.0, 0.0); }\n"
+                + "half3 fromLinearSrgb(half3 color) { return half3(0.0, 1.0, 0.0); }\n"
+                + "half4 main(float2 p) {\n"
+                + "  half3 color = half3(0.5);\n"
+                + "  return half4(toLinearSrgb(color) + fromLinearSrgb(color), 1.0);\n"
+                + "}");
+
+    assertPixel(drawPixel(shader), 255, 255, 0);
+  }
+
   @Config(minSdk = TIRAMISU, maxSdk = UPSIDE_DOWN_CAKE)
   @Test
   public void scalarUniforms_optedOut_areNotUsedByShader() {
@@ -171,6 +212,14 @@ public class ShadowNativeRuntimeShaderTest {
     // The setters did nothing, so the uniforms keep the values from the float[] setter.
     assertThat(Integer.toHexString(drawPixel(shader)))
         .isEqualTo(Integer.toHexString(Color.TRANSPARENT));
+  }
+
+  /** Checks an opaque pixel, allowing each channel to differ by one because of rounding. */
+  private static void assertPixel(int pixel, int red, int green, int blue) {
+    assertThat(Color.alpha(pixel)).isEqualTo(255);
+    assertThat(Color.red(pixel)).isIn(Range.closed(red - 1, red + 1));
+    assertThat(Color.green(pixel)).isIn(Range.closed(green - 1, green + 1));
+    assertThat(Color.blue(pixel)).isIn(Range.closed(blue - 1, blue + 1));
   }
 
   /** Draws {@code shader} with hardware rendering, which RuntimeShader requires from T. */
