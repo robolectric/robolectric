@@ -1,8 +1,8 @@
 package org.robolectric.shadows;
 
 import android.os.Build;
+import com.google.common.net.InetAddresses;
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import libcore.net.InetAddressUtils;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -12,9 +12,13 @@ import org.robolectric.annotation.Implements;
 public class ShadowInetAddressUtils {
   @Implementation
   protected static InetAddress parseNumericAddressNoThrow(String address) {
+    // InetAddress.getByName would look up anything that is not an address as a host name.
+    if (address == null) {
+      return null;
+    }
     try {
-      return InetAddress.getByName(address);
-    } catch (UnknownHostException e) {
+      return InetAddresses.forString(address);
+    } catch (IllegalArgumentException e) {
       return null;
     }
   }

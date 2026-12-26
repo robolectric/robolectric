@@ -24,4 +24,11 @@ public final class ShadowInetAddressUtilsTest {
     InetAddress result = ShadowInetAddressUtils.parseNumericAddressNoThrow(input);
     assertThat(result).isNotNull();
   }
+
+  @Test
+  public void parseNumericAddress_notAnAddress_isNull() {
+    assertThat(ShadowInetAddressUtils.parseNumericAddressNoThrow("localhost")).isNull();
+    assertThat(ShadowInetAddressUtils.parseNumericAddressNoThrow("")).isNull();
+    assertThat(ShadowInetAddressUtils.parseNumericAddressNoThrow(null)).isNull();
+  }
 }
