@@ -89,6 +89,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       # If the analyze step fails for one of the languages you are analyzing with
       # "We were unable to automatically build your code", modify the matrix above
