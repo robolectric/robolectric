@@ -13,10 +13,14 @@ import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.annotation.Nullable;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -55,8 +59,12 @@ public class MavenDependencyResolver implements DependencyResolver {
   private static final String MAVEN_CENTRAL_GOOGLE_MIRROR_URL =
       "https://maven-central.storage-download.googleapis.com/maven2";
 
+  /** How long Gradle keeps the dependencies that it downloaded and that no build used. */
+  private static final Duration UNUSED_VERSION_RETENTION = Duration.ofDays(30);
+
   private final MavenArtifactFetcher mavenArtifactFetcher;
   private final File localRepositoryDir;
+  private final boolean usesGradleCache;
 
   public MavenDependencyResolver() {
     this(
@@ -76,6 +84,7 @@ public class MavenDependencyResolver implements DependencyResolver {
       String proxyHost,
       int proxyPort) {
     this.localRepositoryDir = getLocalRepositoryDir();
+    this.usesGradleCache = localRepositoryDir.equals(getGradleCacheDir());
     this.mavenArtifactFetcher =
         createMavenFetcher(
             repositoryUrl,
@@ -98,15 +107,23 @@ public class MavenDependencyResolver implements DependencyResolver {
     for (DependencyJar dependencyJar : dependencies) {
       artifacts.add(new MavenJarArtifact(dependencyJar));
     }
-    fetchArtifacts(artifacts);
     URL[] urls = new URL[dependencies.length];
+    List<MavenJarArtifact> artifactsToFetch = new ArrayList<>();
     try {
       for (int i = 0; i < artifacts.size(); i++) {
         MavenJarArtifact artifact = artifacts.get(i);
-        urls[i] = new File(localRepositoryDir, artifact.jarPath()).toURI().toURL();
+        File jar = new File(getDefaultMavenRepositoryDir(), artifact.jarPath());
+        if (!usesGradleCache || !jar.exists()) {
+          artifactsToFetch.add(artifact);
+          jar = new File(localRepositoryDir, artifact.jarPath());
+        }
+        urls[i] = jar.toURI().toURL();
       }
     } catch (MalformedURLException e) {
       throw new AssertionError(e);
+    }
+    if (!artifactsToFetch.isEmpty()) {
+      fetchArtifacts(artifactsToFetch);
     }
     return urls;
   }
@@ -115,9 +132,7 @@ public class MavenDependencyResolver implements DependencyResolver {
     File lockFile = createLockFile();
     boolean canWriteLock = lockFile.exists() ? lockFile.canWrite() : localRepositoryDir.canWrite();
     // Populated caches still work when their lock file cannot be written.
-    if (!canWriteLock
-        && artifacts.stream()
-            .allMatch(artifact -> new File(localRepositoryDir, artifact.jarPath()).exists())) {
+    if (!canWriteLock && areCached(artifacts)) {
       return;
     }
     // File locks coordinate processes, but overlapping locks in the same JVM throw instead of wait.
@@ -126,8 +141,17 @@ public class MavenDependencyResolver implements DependencyResolver {
         try (RandomAccessFile raf = new RandomAccessFile(lockFile, "rw");
             FileChannel channel = raf.getChannel();
             FileLock ignored = channel.lock()) {
+          boolean allCached = areCached(artifacts);
           for (MavenJarArtifact artifact : artifacts) {
             mavenArtifactFetcher.fetchArtifact(artifact);
+          }
+          if (usesGradleCache) {
+            artifacts.forEach(this::recordUse);
+            // Otherwise a cache that a build server restored with old times would lose SDKs that
+            // this run still needs.
+            if (!allCached) {
+              deleteUnusedVersions(artifacts);
+            }
           }
         }
       }
@@ -135,6 +159,47 @@ public class MavenDependencyResolver implements DependencyResolver {
       throw new IllegalStateException("Couldn't create lock file " + lockFile, e);
     }
     // Keep the lock file: deleting it lets another process lock a different inode.
+  }
+
+  private boolean areCached(List<MavenJarArtifact> artifacts) {
+    return artifacts.stream()
+        .allMatch(artifact -> new File(localRepositoryDir, artifact.jarPath()).exists());
+  }
+
+  /** Stores the last use of a version as the modification time of its directory. */
+  private void recordUse(MavenJarArtifact artifact) {
+    getVersionDir(artifact).setLastModified(System.currentTimeMillis());
+  }
+
+  private File getVersionDir(MavenJarArtifact artifact) {
+    return new File(localRepositoryDir, artifact.jarPath()).getParentFile();
+  }
+
+  /**
+   * Deletes the versions of the given artifacts that haven't been used for a while, because Gradle
+   * doesn't clean this directory.
+   */
+  private void deleteUnusedVersions(List<MavenJarArtifact> artifacts) {
+    long now = System.currentTimeMillis();
+    Set<File> artifactDirs = new HashSet<>();
+    for (MavenJarArtifact artifact : artifacts) {
+      artifactDirs.add(getVersionDir(artifact).getParentFile());
+    }
+    for (File artifactDir : artifactDirs) {
+      for (File versionDir : listFiles(artifactDir)) {
+        if (now - versionDir.lastModified() > UNUSED_VERSION_RETENTION.toMillis()) {
+          for (File file : listFiles(versionDir)) {
+            file.delete();
+          }
+          versionDir.delete();
+        }
+      }
+    }
+  }
+
+  private static File[] listFiles(File dir) {
+    File[] files = dir.listFiles();
+    return files == null ? new File[0] : files;
   }
 
   protected File createLockFile() {
@@ -156,18 +221,50 @@ public class MavenDependencyResolver implements DependencyResolver {
     return null;
   }
 
-  /** Locates the local maven repo. */
+  /**
+   * Locates the directory to download to. This is the local Maven repository, unless Gradle runs
+   * the tests and no other repository is configured. Then it is a directory in Gradle's cache, so
+   * that build servers that keep Gradle's cache between builds also keep the SDK jars.
+   */
   protected File getLocalRepositoryDir() {
     String localRepoDir = System.getProperty("maven.repo.local");
     if (!Strings.isNullOrEmpty(localRepoDir)) {
       return new File(localRepoDir);
     }
-    File mavenHome = new File(System.getProperty("user.home"), ".m2");
-    String settingsRepoDir = getLocalRepositoryFromSettings(mavenHome);
+    String settingsRepoDir = getLocalRepositoryFromSettings(getMavenHome());
     if (!Strings.isNullOrEmpty(settingsRepoDir)) {
       return new File(settingsRepoDir);
     }
-    return new File(mavenHome, "repository");
+    File gradleCacheDir = getGradleCacheDir();
+    return gradleCacheDir != null ? gradleCacheDir : getDefaultMavenRepositoryDir();
+  }
+
+  private static File getMavenHome() {
+    return new File(System.getProperty("user.home"), ".m2");
+  }
+
+  private static File getDefaultMavenRepositoryDir() {
+    return new File(getMavenHome(), "repository");
+  }
+
+  /** Returns null if Gradle doesn't run the tests, or if its cache can't be used. */
+  @Nullable
+  private File getGradleCacheDir() {
+    // Gradle sets this in the JVMs that run tests.
+    if (System.getProperty("org.gradle.test.worker") == null) {
+      return null;
+    }
+    File caches = new File(getGradleUserHome(), "caches");
+    File gradleCacheDir = new File(caches, "robolectric");
+    return gradleCacheDir.isDirectory() || caches.canWrite() ? gradleCacheDir : null;
+  }
+
+  @VisibleForTesting
+  File getGradleUserHome() {
+    String gradleUserHome = System.getenv("GRADLE_USER_HOME");
+    return Strings.isNullOrEmpty(gradleUserHome)
+        ? new File(System.getProperty("user.home"), ".gradle")
+        : new File(gradleUserHome);
   }
 
   private String getLocalRepositoryFromSettings(File mavenHome) {

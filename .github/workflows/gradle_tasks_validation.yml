@@ -41,6 +41,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Run :aggregateDocs
         # Disable parallel as a workaround for Gradle 9's concurrent model.
@@ -74,6 +75,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Run javadocJar
         run: ./gradlew javadocJar
@@ -100,6 +102,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Run :preinstrumented:instrumentAll
         run: ./gradlew :preinstrumented:instrumentAll
@@ -132,6 +135,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Publish to Maven local
         run: ./gradlew publishToMavenLocal
