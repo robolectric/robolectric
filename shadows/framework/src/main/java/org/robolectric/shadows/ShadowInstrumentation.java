@@ -513,8 +513,9 @@ public class ShadowInstrumentation {
                   broadcastResultHolder.resultData,
                   broadcastResultHolder.resultExtras,
                   true /*ordered */);
-          wrapper.broadcastReceiver.setPendingResult(result);
           scheduler.post(() -> {
+            // Set on delivery, because the receiver may have an earlier broadcast still queued.
+            wrapper.broadcastReceiver.setPendingResult(result);
             ShadowBroadcastReceiver shadowBroadcastReceiver =
                 Shadow.extract(wrapper.broadcastReceiver);
             shadowBroadcastReceiver.onReceive(context, intent, abort);
