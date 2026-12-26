@@ -39,6 +39,8 @@ import android.annotation.DrawableRes;
 import android.annotation.RequiresPermission;
 import android.annotation.StringRes;
 import android.annotation.UserIdInt;
+import android.app.ActivityThread;
+import android.app.Application;
 import android.app.ApplicationPackageManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
@@ -85,6 +87,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.PersistableBundle;
+import android.os.Process;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import android.os.storage.VolumeInfo;
@@ -124,6 +127,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.config.ConfigurationRegistry;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
@@ -507,6 +511,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
         throw new NameNotFoundException(packageName);
       }
       info = newPackageInfo(info);
+      addGrantedPermissionFlags(info);
       if (info.applicationInfo == null) {
         return info;
       }
@@ -546,6 +551,29 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
       }
     } else {
       return super.getPackageArchiveInfo(archiveFilePath, flags);
+    }
+  }
+
+  /**
+   * Marks the permissions the app under test was granted with {@link
+   * ShadowContextWrapper#grantPermissions}, which are kept apart from its {@link PackageInfo}.
+   */
+  private static void addGrantedPermissionFlags(PackageInfo info) {
+    Application application = RuntimeEnvironment.getApplication();
+    if (application == null
+        || !application.getPackageName().equals(info.packageName)
+        || info.requestedPermissions == null
+        || info.requestedPermissionsFlags == null) {
+      return;
+    }
+    ActivityThread activityThread = (ActivityThread) RuntimeEnvironment.getActivityThread();
+    ShadowInstrumentation instrumentation = Shadow.extract(activityThread.getInstrumentation());
+    for (int i = 0; i < info.requestedPermissions.length; i++) {
+      if (instrumentation.checkPermission(
+              info.requestedPermissions[i], Process.myPid(), Process.myUid())
+          == PackageManager.PERMISSION_GRANTED) {
+        info.requestedPermissionsFlags[i] |= REQUESTED_PERMISSION_GRANTED;
+      }
     }
   }
 
