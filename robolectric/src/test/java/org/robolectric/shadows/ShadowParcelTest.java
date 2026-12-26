@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.RandomAccessFile;
@@ -1371,6 +1372,22 @@ public class ShadowParcelTest {
     int expectedFd = ReflectionHelpers.getField(expectedFileDescriptor, "fd");
     int actualFd = ReflectionHelpers.getField(actualFileDescriptor, "fd");
     assertThat(actualFd).isEqualTo(expectedFd);
+  }
+
+  @Test
+  public void testReadWriteFileDescriptor_canReadFile() throws Exception {
+    File file = new File(ApplicationProvider.getApplicationContext().getFilesDir(), "test");
+    try (RandomAccessFile randomAccessFile = new RandomAccessFile(file, "rw")) {
+      randomAccessFile.write(42);
+      randomAccessFile.seek(0);
+
+      parcel.writeFileDescriptor(randomAccessFile.getFD());
+      parcel.setDataPosition(0);
+      FileDescriptor fileDescriptor = parcel.readRawFileDescriptor();
+
+      assertThat(fileDescriptor.valid()).isTrue();
+      assertThat(new FileInputStream(fileDescriptor).read()).isEqualTo(42);
+    }
   }
 
   private void assertInvariants() {

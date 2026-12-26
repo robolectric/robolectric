@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel.MapMode;
@@ -18,10 +19,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
-import org.robolectric.annotation.RealObject;
+import org.robolectric.annotation.ReflectorObject;
 import org.robolectric.annotation.Resetter;
-import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.TempDirectory;
+import org.robolectric.util.reflector.Accessor;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.ForType;
 
 /**
  * A {@link SharedMemory} fake that uses a private temporary disk file for storage and Java's {@link
@@ -35,16 +38,51 @@ import org.robolectric.util.TempDirectory;
      */
     isInAndroidSdk = false)
 public class ShadowSharedMemory {
-  private static final Map<Integer, File> filesByFd = new ConcurrentHashMap<>();
+  // A Parcel can outlive the sender. Keep the association even after close, when the OS may
+  // reuse the descriptor number for an unrelated file.
+  private static final Map<FileDescriptor, BackingFile> filesByFd = new ConcurrentHashMap<>();
+
+  private static final class BackingFile {
+    final File path;
+    final RandomAccessFile handle;
+
+    BackingFile(File path) throws IOException {
+      this.path = path;
+      handle = new RandomAccessFile(path, "rw");
+    }
+
+    void close() {
+      try {
+        handle.close();
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+  }
 
   private static final AtomicReference<ErrnoException> fakeCreateException =
       new AtomicReference<>();
 
-  @RealObject private SharedMemory realObject;
+  @ReflectorObject private SharedMemoryReflector sharedMemory;
 
   @Resetter
   public static void reset() {
+    filesByFd.values().forEach(BackingFile::close);
     filesByFd.clear();
+  }
+
+  /** Close the host file before Android clears the descriptor in {@link SharedMemory#close()}. */
+  @Implementation
+  protected void close() {
+    closeFile(sharedMemory.getFileDescriptor());
+    sharedMemory.close();
+  }
+
+  static void closeFile(FileDescriptor fd) {
+    BackingFile file = fd == null ? null : filesByFd.get(fd);
+    if (file != null) {
+      file.close();
+    }
   }
 
   /**
@@ -54,18 +92,16 @@ public class ShadowSharedMemory {
    */
   @Implementation
   protected ByteBuffer map(int prot, int offset, int length) throws ErrnoException {
-    ReflectionHelpers.callInstanceMethod(realObject, "checkOpen");
-    FileDescriptor fileDescriptor = getRealFileDescriptor();
-    int fd = ReflectionHelpers.getField(fileDescriptor, "fd");
-    File file = filesByFd.get(fd);
+    sharedMemory.checkOpen();
+    BackingFile file = filesByFd.get(sharedMemory.getFileDescriptor());
     if (file == null) {
       throw new IllegalStateException("Cannot find the backing file from fd");
     }
 
-    try (RandomAccessFile randomAccessFile = new RandomAccessFile(file, "rw")) {
+    try {
       // It would be easy to support a MapMode.READ_ONLY type mapping as well except none of the
       // OsConstants fields are even initialized by robolectric and so "prot" is always zero!
-      return randomAccessFile.getChannel().map(MapMode.READ_WRITE, offset, length);
+      return file.handle.getChannel().map(MapMode.READ_WRITE, offset, length);
     } catch (IOException e) {
       throw new ErrnoException(e.getMessage(), OsConstants.EIO, e);
     }
@@ -93,27 +129,50 @@ public class ShadowSharedMemory {
           Files.createTempFile(
                   tempDirectory.createIfNotExists("SharedMemory"), "shmem-" + name, ".tmp")
               .toFile();
-      RandomAccessFile randomAccessFile = new RandomAccessFile(sharedMemoryFile, "rw");
-      randomAccessFile.setLength(0);
-      randomAccessFile.setLength(size);
-
-      FileDescriptor fileDescriptor = randomAccessFile.getFD();
-      int fd = ReflectionHelpers.getField(fileDescriptor, "fd");
-      filesByFd.put(fd, sharedMemoryFile);
-      return fileDescriptor;
+      BackingFile file = new BackingFile(sharedMemoryFile);
+      FileDescriptor fd = register(file);
+      file.handle.setLength(size);
+      return fd;
     } catch (IOException e) {
-      throw new RuntimeException("Unable to create file descriptior", e);
+      throw new RuntimeException("Unable to create file descriptor", e);
+    }
+  }
+
+  private static FileDescriptor register(BackingFile file) throws IOException {
+    FileDescriptor fd = file.handle.getFD();
+    filesByFd.put(fd, file);
+    return fd;
+  }
+
+  static boolean isSharedMemory(FileDescriptor fd) {
+    return fd.valid() && filesByFd.containsKey(fd);
+  }
+
+  // Android duplicates the descriptor for every read. Reopen the same backing file so closing
+  // a stream on one descriptor cannot close another reader's file.
+  static FileDescriptor duplicate(FileDescriptor fd) {
+    try {
+      return register(new BackingFile(filesByFd.get(fd).path));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 
   @Implementation
   protected static int nGetSize(FileDescriptor fd) {
-    int internalFd = ReflectionHelpers.getField(fd, "fd");
-    return (int) filesByFd.get(internalFd).length();
+    BackingFile file = filesByFd.get(fd);
+    return file == null ? 0 : (int) file.path.length();
   }
 
-  private FileDescriptor getRealFileDescriptor() {
-    return ReflectionHelpers.getField(realObject, "mFileDescriptor");
+  @ForType(SharedMemory.class)
+  private interface SharedMemoryReflector {
+    @Accessor("mFileDescriptor")
+    FileDescriptor getFileDescriptor();
+
+    void checkOpen();
+
+    @Direct
+    void close();
   }
 
   /**
