@@ -1,10 +1,12 @@
 package org.robolectric.res;
 
+import com.google.common.base.Strings;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -72,10 +74,18 @@ public abstract class Fs {
         case "file":
           return Paths.get(url.toURI());
         case "jar":
-          String[] parts = url.getPath().split("!", 0);
-          Path jarFile = Paths.get(new URI(parts[0]).toURL().getFile());
+          // Parses the URL only. The JAR file is not opened until connect() is called.
+          JarURLConnection connection = (JarURLConnection) url.openConnection();
+          URI jarUri = connection.getJarFileURL().toURI();
+          // Paths.get(URI) fails for "file:///" if characters outside of ASCII are not escaped.
+          Path jarFile =
+              jarUri.isOpaque()
+                  ? Paths.get(jarUri.getSchemeSpecificPart())
+                  : new File(jarUri).toPath();
+          // The entry name is decoded. It is null if the URL ends with "!/".
+          String entryName = Strings.nullToEmpty(connection.getEntryName());
           FileSystem fs = getJarFs(jarFile);
-          return fs.getPath(parts[1].substring(1));
+          return fs.getPath(entryName);
         default:
           throw new IllegalArgumentException("unsupported fs type for '" + url + "'");
       }
