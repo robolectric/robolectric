@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static java.lang.Math.max;
 import static java.lang.Math.round;
@@ -8,6 +9,7 @@ import android.graphics.Rect;
 import android.hardware.display.DisplayManagerGlobal;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.DisplayInfo;
 import android.view.InsetsState;
 import android.view.Surface;
@@ -21,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowWindowManagerGlobal.WindowInfo;
@@ -213,14 +216,31 @@ final class SystemUi {
   }
 
   private void putInsetsState(WindowInfo info, InsetsState outInsetsState) {
-    outInsetsState.setDisplayFrame(info.frame);
     ShadowInsetsState outShadowInsetsState = Shadow.extract(outInsetsState);
+    // Like a device's window manager (DisplayFrames.update), give every window the display's
+    // cutout, so the window's insets report the part of it the window overlaps.
+    outShadowInsetsState.putDisplayCutout(info.frame, info.displayFrame, getDisplayCutout());
     for (SystemBar bar : systemsBars) {
       Shadow.<ShadowInsetsSource>extract(outShadowInsetsState.getOrCreateSource(bar.getId()))
           .setFrame(bar.inFrame(info.displayFrame, info.frame))
           .setVisible(bar.isVisible())
           .setSuppressScrim(bar.suppressesScrim());
     }
+  }
+
+  /** Returns the cutout of this system UI's display, or null if it has none. */
+  @Nullable
+  private DisplayCutout getDisplayCutout() {
+    return getDisplayCutout(DisplayManagerGlobal.getInstance().getDisplayInfo(displayId));
+  }
+
+  @Nullable
+  private static DisplayCutout getDisplayCutout(@Nullable DisplayInfo displayInfo) {
+    if (RuntimeEnvironment.getApiLevel() < Q || displayInfo == null) {
+      return null;
+    }
+    DisplayCutout cutout = displayInfo.displayCutout;
+    return cutout == null || cutout.isEmpty() ? null : cutout;
   }
 
   private static int dpToPx(int px, int displayId) {
@@ -426,9 +446,21 @@ final class SystemUi {
       return Side.TOP;
     }
 
+    /**
+     * Returns the standard height, grown to cover a top display cutout as a device's status bar
+     * does ({@code SystemBarUtils.getStatusBarHeight}).
+     */
     @Override
     public int calculateSize(int displayId) {
-      return dpToPx(HEIGHT_DP, displayId);
+      DisplayInfo displayInfo = DisplayManagerGlobal.getInstance().getDisplayInfo(displayId);
+      int height = dpToPx(HEIGHT_DP, displayInfo);
+      DisplayCutout cutout = getDisplayCutout(displayInfo);
+      if (cutout == null) {
+        return height;
+      }
+      int waterfallTop =
+          RuntimeEnvironment.getApiLevel() >= R ? cutout.getWaterfallInsets().top : 0;
+      return max(cutout.getSafeInsetTop(), height + waterfallTop);
     }
   }
 
