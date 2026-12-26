@@ -304,6 +304,26 @@ public class ShadowPackageManagerTest {
         packageManager.checkPermission("android.permission.READ_SMS", TEST_PACKAGE_NAME));
   }
 
+  @Test
+  public void getPackageInfo_showsPermissionsGrantedToTheApp() throws Exception {
+    Application application = ApplicationProvider.getApplicationContext();
+    String packageName = application.getPackageName();
+    PackageInfo installed = shadowOf(packageManager).getInternalMutablePackageInfo(packageName);
+    installed.requestedPermissions = new String[] {READ_CONTACTS, READ_SMS};
+    installed.requestedPermissionsFlags = new int[] {0, 0};
+
+    shadowOf(application).grantPermissions(READ_SMS);
+
+    PackageInfo info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+    assertThat(info.requestedPermissionsFlags)
+        .isEqualTo(new int[] {0, REQUESTED_PERMISSION_GRANTED});
+
+    shadowOf(application).denyPermissions(READ_SMS);
+
+    info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+    assertThat(info.requestedPermissionsFlags).isEqualTo(new int[] {0, 0});
+  }
+
   /**
    * Tests the permission grants of other packages. These packages are added to the PackageManager
    * by calling {@link ShadowPackageManager#addPackage}.
