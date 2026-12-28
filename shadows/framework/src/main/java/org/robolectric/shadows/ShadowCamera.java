@@ -186,9 +186,6 @@ public class ShadowCamera {
   @Implementation
   protected void setDisplayOrientation(int degrees) {
     displayOrientation = degrees;
-    if (cameras.containsKey(id)) {
-      cameras.get(id).orientation = degrees;
-    }
   }
 
   public int getDisplayOrientation() {

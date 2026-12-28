@@ -192,16 +192,17 @@ public class ShadowCameraTest {
   }
 
   @Test
-  public void testSetDisplayOrientationUpdatesCameraInfos() {
+  public void testSetDisplayOrientationDoesNotUpdateCameraInfo() {
     addBackCamera();
     addFrontCamera();
 
     camera = Camera.open(1);
     camera.setDisplayOrientation(180);
 
+    assertThat(Shadows.shadowOf(camera).getDisplayOrientation()).isEqualTo(180);
     Camera.CameraInfo cameraQuery = new Camera.CameraInfo();
     Camera.getCameraInfo(ShadowCamera.getLastOpenedCameraId(), cameraQuery);
-    assertThat(cameraQuery.orientation).isEqualTo(180);
+    assertThat(cameraQuery.orientation).isEqualTo(90);
   }
 
   @Test
