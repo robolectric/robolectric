@@ -11,8 +11,10 @@ import static java.nio.file.Files.copy;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.COPY_ATTRIBUTES;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.database.CursorWindow;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Build.VERSION;
@@ -28,6 +30,7 @@ import com.google.common.io.ByteStreams;
 import com.google.common.io.Files;
 import com.google.common.io.Resources;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -75,6 +78,10 @@ import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 import org.robolectric.util.TempDirectory;
 import org.robolectric.util.inject.Injector;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.Direct.DirectFormat;
+import org.robolectric.util.reflector.ForType;
+import org.robolectric.util.reflector.Static;
 
 /** Loads the Robolectric native runtime. */
 @AutoService(NativeRuntimeLoader.class)
@@ -303,6 +310,9 @@ public class DefaultNativeRuntimeLoader implements NativeRuntimeLoader {
                   Typeface.loadPreinstalledSystemFontMap();
                 } else {
                   System.setProperty("hyphen.data.dir", hyphenDataDir);
+                }
+                if (VERSION.SDK_INT >= O) {
+                  initializeJniConstants();
                 }
                 if (VERSION.SDK_INT >= P) {
                   Hyphenator.init();
@@ -886,6 +896,20 @@ public class DefaultNativeRuntimeLoader implements NativeRuntimeLoader {
   }
 
   /**
+   * Makes libnativehelper look up the Java classes that it caches, such as {@link FileDescriptor}
+   * and the NIO buffers. It does this on first use, but aborts the JVM if several threads get there
+   * at once, for example when they decode images. Any native method that takes a {@link
+   * FileDescriptor} triggers it, and this one has no side effects.
+   */
+  private static void initializeJniConstants() {
+    if (isAndroidVOrGreater()) {
+      reflector(BitmapFactoryReflector.class).nativeIsSeekable(FileDescriptor.in);
+    } else {
+      BitmapFactoryNatives.nativeIsSeekable(FileDescriptor.in);
+    }
+  }
+
+  /**
    * Sets a system property in native code. This is required to communicate certain pieces of
    * configuration data to native code, such as the hyphenation data directory for Android V+.
    */
@@ -898,5 +922,12 @@ public class DefaultNativeRuntimeLoader implements NativeRuntimeLoader {
         nativeSetMethodName,
         ClassParameter.from(String.class, key),
         ClassParameter.from(String.class, value));
+  }
+
+  @ForType(BitmapFactory.class)
+  interface BitmapFactoryReflector {
+    @Static
+    @Direct(format = DirectFormat.NATIVE)
+    boolean nativeIsSeekable(FileDescriptor fd);
   }
 }
