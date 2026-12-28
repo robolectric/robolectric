@@ -343,7 +343,8 @@ public class ShadowWindowManagerGlobal {
             /* outStableInsets= */ null,
             /* outInsetsState= */ layout.isPresent()
                 ? layout.get().insetsState
-                : findFirst(InsetsState.class, args));
+                // In S the first InsetsState is the requested visibility, which is an input.
+                : findLast(InsetsState.class, args));
         if (rects.length > 0) {
           rects[0].set(0, 0, -1, -1);
         }
@@ -818,6 +819,11 @@ public class ShadowWindowManagerGlobal {
 
   private static <T> T findFirst(Class<T> type, Object[] args) {
     return type.cast(stream(args).filter(type::isInstance).findFirst().get());
+  }
+
+  private static <T> T findLast(Class<T> type, Object[] args) {
+    T[] found = findAll(type, args);
+    return found[found.length - 1];
   }
 
   private static Object findFirst(String typeClassName, Object[] args) {
