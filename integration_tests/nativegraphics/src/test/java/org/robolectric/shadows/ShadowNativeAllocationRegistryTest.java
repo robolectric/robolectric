@@ -33,10 +33,10 @@ import org.robolectric.util.reflector.Static;
 @RunWith(RobolectricTestRunner.class)
 @Config(minSdk = O)
 public final class ShadowNativeAllocationRegistryTest {
-  // Each bitmap is above glibc's maximum mmap threshold of 32 MB.
+  // Each bitmap is larger than a glibc malloc arena heap, which is at most 64 MB.
   private static final int BITMAP_WIDTH = 4096;
-  private static final int BITMAP_HEIGHT = 2304;
-  private static final long BITMAP_BYTES = 4L * BITMAP_WIDTH * BITMAP_HEIGHT; // 36 MB
+  private static final int BITMAP_HEIGHT = 4352;
+  private static final long BITMAP_BYTES = 4L * BITMAP_WIDTH * BITMAP_HEIGHT; // 68 MB
   private static final int BITMAP_COUNT = 16;
 
   // TODO(hoisie): choose a different free function to test in V and above.
@@ -63,11 +63,12 @@ public final class ShadowNativeAllocationRegistryTest {
    * Checks that the native pixel memory of collected bitmaps is actually freed.
    *
    * <p>This checks the process's memory mappings rather than any bookkeeping in Robolectric, so it
-   * only passes if the real native free function runs. Each bitmap is larger than glibc's maximum
-   * mmap threshold (32 MB), so its pixels get a mapping of their own, which is unmapped as soon as
-   * they are freed. The test follows only the address ranges mapped while the bitmaps are created,
-   * so memory that other threads map or unmap meanwhile doesn't affect it. The pixels are never
-   * touched, so the test uses no physical memory.
+   * only passes if the real native free function runs. Each bitmap is too large for the free space
+   * of a glibc malloc arena, so its pixels get a mapping of their own, which is unmapped as soon as
+   * they are freed. Exceeding glibc's maximum mmap threshold (32 MB) isn't enough for that, because
+   * malloc uses free space that is already in an arena first. The test follows only the address
+   * ranges mapped while the bitmaps are created, so memory that other threads map or unmap
+   * meanwhile doesn't affect it. The pixels are never touched, so the test uses no physical memory.
    */
   @Test
   public void bitmapNativeAllocations_areFreedWhenCollected() {
