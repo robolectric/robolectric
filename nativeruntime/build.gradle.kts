@@ -67,6 +67,7 @@ dependencies {
   api(project(":utils"))
   api(libs.guava)
 
+  implementation(project(":utils:reflector"))
   implementation(libs.robolectric.nativeruntime.dist.compat)
 
   annotationProcessor(libs.auto.service)
