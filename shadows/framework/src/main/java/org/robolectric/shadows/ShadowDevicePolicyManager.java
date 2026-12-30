@@ -49,6 +49,9 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
+import java.io.ByteArrayInputStream;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -95,6 +98,7 @@ public class ShadowDevicePolicyManager {
   private @RealObject DevicePolicyManager realObject;
 
   private static final int DEFAULT_ORGANIZATION_COLOR = 0xFF008080; // teal
+  private static final String MANAGE_CA_CERTIFICATES = "android.permission.MANAGE_CA_CERTIFICATES";
   private static final Set<String> wasHiddenPackages = new HashSet<>();
   private static final Set<String> accountTypesWithManagementDisabled = new HashSet<>();
   private static final Set<String> systemAppsEnabled = new HashSet<>();
@@ -107,6 +111,7 @@ public class ShadowDevicePolicyManager {
   private static final Map<ComponentName, CharSequence> longSupportMessageMap = new HashMap<>();
   private static final Set<ComponentName> componentsWithActivatedTokens = new HashSet<>();
   private static final List<String> lockTaskPackages = new ArrayList<>();
+  private static final List<byte[]> caCerts = new ArrayList<>();
   private static final Map<UserHandle, Account> finalizedWorkProfileProvisioningMap =
       new HashMap<>();
   private static final Map<Integer, Integer> userProvisioningStatesMap = new HashMap<>();
@@ -228,6 +233,7 @@ public class ShadowDevicePolicyManager {
     policyManagedProfiles = new ArrayList<>();
     userProvisioningStatesMap.clear();
     lastTransferOwnershipBundle = null;
+    caCerts.clear();
   }
 
   private static class PackageAndPermission {
@@ -571,6 +577,122 @@ public class ShadowDevicePolicyManager {
    */
   public void setApplicationRestrictions(String packageName, Bundle applicationRestrictions) {
     applicationRestrictionsMap.put(packageName, new Bundle(applicationRestrictions));
+  }
+
+  /**
+   * Parses {@code certBuffer} as an X.509 certificate and records it, to be reported by {@link
+   * DevicePolicyManager#hasCaCertInstalled} and {@link DevicePolicyManager#getInstalledCaCerts}.
+   * Returns {@code false} if it cannot be parsed. Installing the same certificate again has no
+   * effect.
+   *
+   * <p>Unlike on a device, the certificate is not added to the system trust store, and all users
+   * share one list.
+   *
+   * @throws SecurityException if {@code admin} is neither the device owner nor the profile owner,
+   *     or if {@code admin} is null and the caller has neither {@link
+   *     DevicePolicyManager#DELEGATION_CERT_INSTALL} nor the {@code MANAGE_CA_CERTIFICATES}
+   *     permission
+   */
+  @Implementation
+  protected boolean installCaCert(ComponentName admin, byte[] certBuffer) {
+    enforceCanManageCaCerts(admin);
+    byte[] cert = toDerCertificate(certBuffer);
+    if (cert == null) {
+      return false;
+    }
+    if (indexOfCaCert(cert) < 0) {
+      caCerts.add(cert);
+    }
+    return true;
+  }
+
+  /**
+   * Returns whether the certificate in {@code certBuffer} was installed through {@link
+   * DevicePolicyManager#installCaCert}, in any encoding.
+   *
+   * @throws SecurityException under the same conditions as {@link
+   *     DevicePolicyManager#installCaCert}
+   */
+  @Implementation
+  protected boolean hasCaCertInstalled(ComponentName admin, byte[] certBuffer) {
+    enforceCanManageCaCerts(admin);
+    byte[] cert = toDerCertificate(certBuffer);
+    return cert != null && indexOfCaCert(cert) >= 0;
+  }
+
+  /**
+   * Returns DER-encoded copies of the certificates installed through {@link
+   * DevicePolicyManager#installCaCert}, in installation order.
+   *
+   * @throws SecurityException under the same conditions as {@link
+   *     DevicePolicyManager#installCaCert}
+   */
+  @Implementation
+  protected List<byte[]> getInstalledCaCerts(ComponentName admin) {
+    enforceCanManageCaCerts(admin);
+    List<byte[]> certs = new ArrayList<>();
+    for (byte[] cert : caCerts) {
+      certs.add(cert.clone());
+    }
+    return certs;
+  }
+
+  /**
+   * Removes the certificate in {@code certBuffer}. Does nothing if it is not installed or cannot be
+   * parsed.
+   *
+   * @throws SecurityException under the same conditions as {@link
+   *     DevicePolicyManager#installCaCert}
+   */
+  @Implementation
+  protected void uninstallCaCert(ComponentName admin, byte[] certBuffer) {
+    enforceCanManageCaCerts(admin);
+    byte[] cert = toDerCertificate(certBuffer);
+    int index = cert == null ? -1 : indexOfCaCert(cert);
+    if (index >= 0) {
+      caCerts.remove(index);
+    }
+  }
+
+  /**
+   * Removes every certificate installed through {@link DevicePolicyManager#installCaCert}.
+   *
+   * @throws SecurityException under the same conditions as {@link
+   *     DevicePolicyManager#installCaCert}
+   */
+  @Implementation
+  protected void uninstallAllUserCaCerts(ComponentName admin) {
+    enforceCanManageCaCerts(admin);
+    caCerts.clear();
+  }
+
+  @Nullable
+  private static byte[] toDerCertificate(byte[] certBuffer) {
+    try {
+      return CertificateFactory.getInstance("X.509")
+          .generateCertificate(new ByteArrayInputStream(certBuffer))
+          .getEncoded();
+    } catch (CertificateException e) {
+      return null;
+    }
+  }
+
+  private int indexOfCaCert(byte[] derCert) {
+    for (int i = 0; i < caCerts.size(); i++) {
+      if (Arrays.equals(caCerts.get(i), derCert)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private void enforceCanManageCaCerts(ComponentName admin) {
+    if (admin != null) {
+      enforceDeviceOwnerOrProfileOwner(admin);
+    } else if (context.checkCallingOrSelfPermission(MANAGE_CA_CERTIFICATES)
+        != PackageManager.PERMISSION_GRANTED) {
+      enforceCallerDelegated(DevicePolicyManager.DELEGATION_CERT_INSTALL);
+    }
   }
 
   private void enforceProfileOwner(ComponentName admin) {

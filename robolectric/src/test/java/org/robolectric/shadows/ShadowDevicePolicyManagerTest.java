@@ -27,6 +27,7 @@ import static android.os.Build.VERSION_CODES.S;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static com.google.common.truth.Truth.assertThat;
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
@@ -58,6 +59,9 @@ import android.os.UserManager;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableSet;
+import java.io.ByteArrayInputStream;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,6 +83,30 @@ public final class ShadowDevicePolicyManagerTest {
   @Rule public SetSystemPropertyRule setSystemPropertyRule = new SetSystemPropertyRule();
 
   private static final byte[] PASSWORD_TOKEN = new byte[32];
+  private static final byte[] CA_CERT_1 =
+      ("-----BEGIN CERTIFICATE-----\n"
+              + "MIIBazCCARGgAwIBAgIJAPkhlPYILgoRMAoGCCqGSM49BAMDMCAxHjAcBgNVBAMT\n"
+              + "FVJvYm9sZWN0cmljIFRlc3QgQ0EgMTAgFw0yNjEyMzAyMzA2MzBaGA8yMTI2MTIw\n"
+              + "NjIzMDYzMFowIDEeMBwGA1UEAxMVUm9ib2xlY3RyaWMgVGVzdCBDQSAxMFkwEwYH\n"
+              + "KoZIzj0CAQYIKoZIzj0DAQcDQgAEihkQUmbDxXIbSgXLBa0PvsOPBLieYH58oBhP\n"
+              + "cM5/n85S0s7doLmqV1TqbU8t++IeT/TZ4wnPobdEEakYYXcMGaMyMDAwHQYDVR0O\n"
+              + "BBYEFA95qpKghiqArlkf3P36vzbxvlUbMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZI\n"
+              + "zj0EAwMDSAAwRQIgCMhtGh+XpFLpltC6A0RfmcrtbsKVJvV1ivojQ2MRVAYCIQD0\n"
+              + "n5UU4rKMw393l5ib+MmlDFfJ7zqV/xKGpZPaK+JQ9A==\n"
+              + "-----END CERTIFICATE-----\n")
+          .getBytes(US_ASCII);
+  private static final byte[] CA_CERT_2 =
+      ("-----BEGIN CERTIFICATE-----\n"
+              + "MIIBajCCARGgAwIBAgIJAP05neJradbiMAoGCCqGSM49BAMDMCAxHjAcBgNVBAMT\n"
+              + "FVJvYm9sZWN0cmljIFRlc3QgQ0EgMjAgFw0yNjEyMzAyMzA2MzJaGA8yMTI2MTIw\n"
+              + "NjIzMDYzMlowIDEeMBwGA1UEAxMVUm9ib2xlY3RyaWMgVGVzdCBDQSAyMFkwEwYH\n"
+              + "KoZIzj0CAQYIKoZIzj0DAQcDQgAEwhXVwiFIF5xaei1O1eLx8dDL3h3dcrPf8NX6\n"
+              + "wLTGDOWcv2e8iq+j3Bss+HbeDnEcCsW8mMoRshiMMj+l2qWe36MyMDAwHQYDVR0O\n"
+              + "BBYEFGS97rathIFlMkcfIctmvjc4MZ5NMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZI\n"
+              + "zj0EAwMDRwAwRAIgJCIH7v0r6SibR2U5st4PjjGErPybnx/PrHzPnE3u+Q4CIHgq\n"
+              + "5GfmI11mUaFNO32R4BcO/yHdMlmzeCx7ur3gsyTi\n"
+              + "-----END CERTIFICATE-----\n")
+          .getBytes(US_ASCII);
 
   private Application context;
   private DevicePolicyManager devicePolicyManager;
@@ -2777,5 +2805,144 @@ public final class ShadowDevicePolicyManagerTest {
     shadowOf(devicePolicyManager).setPendingSystemUpdate(null);
 
     assertThat(devicePolicyManager.getPendingSystemUpdate(null)).isNull();
+  }
+
+  @Test
+  public void installCaCert_byDeviceOwner_certIsInstalled() throws Exception {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+
+    assertThat(devicePolicyManager.installCaCert(testComponent, CA_CERT_1)).isTrue();
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, CA_CERT_1)).isTrue();
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, CA_CERT_2)).isFalse();
+    List<byte[]> installedCerts = devicePolicyManager.getInstalledCaCerts(testComponent);
+    assertThat(installedCerts).hasSize(1);
+    assertThat(installedCerts.get(0)).isEqualTo(toDer(CA_CERT_1));
+  }
+
+  @Test
+  public void hasCaCertInstalled_sameCertInOtherEncoding_returnsTrue() throws Exception {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, toDer(CA_CERT_1))).isTrue();
+  }
+
+  @Test
+  public void installCaCert_unparsableCert_returnsFalse() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    byte[] notACert = {1, 2, 3};
+
+    assertThat(devicePolicyManager.installCaCert(testComponent, notACert)).isFalse();
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, notACert)).isFalse();
+    assertThat(devicePolicyManager.getInstalledCaCerts(testComponent)).isEmpty();
+  }
+
+  @Test
+  public void installCaCert_sameCertTwice_isStoredOnce() throws Exception {
+    shadowOf(devicePolicyManager).setProfileOwner(testComponent);
+
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+    devicePolicyManager.installCaCert(testComponent, toDer(CA_CERT_1));
+
+    assertThat(devicePolicyManager.getInstalledCaCerts(testComponent)).hasSize(1);
+  }
+
+  @Test
+  public void getInstalledCaCerts_changingResult_doesNotChangeStoredCert() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+
+    devicePolicyManager.getInstalledCaCerts(testComponent).get(0)[0] = 0;
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, CA_CERT_1)).isTrue();
+  }
+
+  @Test
+  public void uninstallCaCert_removesOnlyThatCert() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_2);
+
+    devicePolicyManager.uninstallCaCert(testComponent, CA_CERT_1);
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, CA_CERT_1)).isFalse();
+    assertThat(devicePolicyManager.hasCaCertInstalled(testComponent, CA_CERT_2)).isTrue();
+  }
+
+  @Test
+  public void uninstallCaCert_certNotInstalled_doesNothing() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+
+    devicePolicyManager.uninstallCaCert(testComponent, CA_CERT_2);
+    devicePolicyManager.uninstallCaCert(testComponent, new byte[] {1, 2, 3});
+
+    assertThat(devicePolicyManager.getInstalledCaCerts(testComponent)).hasSize(1);
+  }
+
+  @Test
+  public void uninstallAllUserCaCerts_removesAllCerts() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_1);
+    devicePolicyManager.installCaCert(testComponent, CA_CERT_2);
+    assertThat(devicePolicyManager.getInstalledCaCerts(testComponent)).hasSize(2);
+
+    devicePolicyManager.uninstallAllUserCaCerts(testComponent);
+
+    assertThat(devicePolicyManager.getInstalledCaCerts(testComponent)).isEmpty();
+  }
+
+  @Test
+  public void caCertMethods_byNonOwner_throwSecurityException() {
+    assertCaCertMethodsThrowSecurityException(testComponent);
+  }
+
+  @Test
+  public void caCertMethods_nullAdminWithoutDelegation_throwSecurityException() {
+    assertCaCertMethodsThrowSecurityException(null);
+  }
+
+  @Test
+  public void installCaCert_nullAdminWithManageCaCertificates_certIsInstalled() {
+    shadowOf(context).grantPermissions("android.permission.MANAGE_CA_CERTIFICATES");
+
+    assertThat(devicePolicyManager.installCaCert(null, CA_CERT_1)).isTrue();
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(null, CA_CERT_1)).isTrue();
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void caCertMethods_byDelegatedCaller_succeed() {
+    shadowOf(devicePolicyManager).setDeviceOwner(testComponent);
+    devicePolicyManager.setDelegatedScopes(
+        testComponent,
+        context.getPackageName(),
+        Collections.singletonList(DevicePolicyManager.DELEGATION_CERT_INSTALL));
+
+    assertThat(devicePolicyManager.installCaCert(null, CA_CERT_1)).isTrue();
+    assertThat(devicePolicyManager.getInstalledCaCerts(null)).hasSize(1);
+    devicePolicyManager.uninstallCaCert(null, CA_CERT_1);
+
+    assertThat(devicePolicyManager.hasCaCertInstalled(null, CA_CERT_1)).isFalse();
+  }
+
+  private void assertCaCertMethodsThrowSecurityException(ComponentName admin) {
+    assertThrows(
+        SecurityException.class, () -> devicePolicyManager.installCaCert(admin, CA_CERT_1));
+    assertThrows(
+        SecurityException.class, () -> devicePolicyManager.hasCaCertInstalled(admin, CA_CERT_1));
+    assertThrows(SecurityException.class, () -> devicePolicyManager.getInstalledCaCerts(admin));
+    assertThrows(
+        SecurityException.class, () -> devicePolicyManager.uninstallCaCert(admin, CA_CERT_1));
+    assertThrows(SecurityException.class, () -> devicePolicyManager.uninstallAllUserCaCerts(admin));
+  }
+
+  private static byte[] toDer(byte[] cert) throws CertificateException {
+    return CertificateFactory.getInstance("X.509")
+        .generateCertificate(new ByteArrayInputStream(cert))
+        .getEncoded();
   }
 }
