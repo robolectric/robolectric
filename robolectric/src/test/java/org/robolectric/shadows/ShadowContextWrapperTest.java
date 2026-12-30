@@ -838,6 +838,25 @@ public class ShadowContextWrapperTest {
   }
 
   @Test
+  public void getAllStartedActivities_returnsAllStartedActivitiesWithoutConsuming() {
+    final Intent view = new Intent(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    final Intent pick = new Intent(Intent.ACTION_PICK).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    contextWrapper.startActivities(new Intent[] {view, pick});
+
+    List<Intent> started = shadowOf(RuntimeEnvironment.getApplication()).getAllStartedActivities();
+    assertThat(started).containsExactly(view, pick).inOrder();
+    started.clear();
+
+    assertThat(shadowOf(RuntimeEnvironment.getApplication()).getAllStartedActivities())
+        .containsExactly(view, pick)
+        .inOrder();
+    assertThat(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity())
+        .isEqualTo(pick);
+    assertThat(shadowOf(RuntimeEnvironment.getApplication()).getAllStartedActivities())
+        .containsExactly(view);
+  }
+
+  @Test
   public void startActivities_withBundle_shouldStartAllActivities() {
     final Intent view = new Intent(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     final Intent pick = new Intent(Intent.ACTION_PICK).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
