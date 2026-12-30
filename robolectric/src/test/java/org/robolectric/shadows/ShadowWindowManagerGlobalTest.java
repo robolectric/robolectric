@@ -12,13 +12,17 @@ import static org.robolectric.shadows.ShadowLooper.idleMainLooper;
 import static org.robolectric.shadows.SystemUi.STANDARD_STATUS_BAR;
 import static org.robolectric.shadows.SystemUi.THREE_BUTTON_NAVIGATION;
 import static org.robolectric.shadows.SystemUi.systemUiForDefaultDisplay;
+import static org.robolectric.shadows.SystemUi.systemUiForDisplay;
 
 import android.app.Activity;
+import android.app.Presentation;
 import android.content.ClipData;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.SurfaceControlViewHost;
 import android.view.View;
@@ -30,6 +34,7 @@ import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Rule;
@@ -318,5 +323,35 @@ public class ShadowWindowManagerGlobalTest {
     }
 
     assertThat(statusBarHeights).containsExactly(24);
+  }
+
+  /**
+   * A new refresh rate doesn't change the size of a window, so the window shouldn't be laid out
+   * again. It is if the fake window session puts the insets in the wrong relayout arguments.
+   */
+  @Test
+  @Config(sdk = R)
+  public void refreshRateChange_doesNotLayOutWindowsAgain() {
+    int displayId = ShadowDisplayManager.addDisplay("w960dp-h540dp");
+    systemUiForDisplay(displayId).setBehavior(STANDARD_STATUS_BAR, THREE_BUTTON_NAVIGATION);
+    try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class)) {
+      Activity activity = controller.setup().get();
+      Display display = activity.getSystemService(DisplayManager.class).getDisplay(displayId);
+      // Only windows on secondary displays are resized when their display changes.
+      Presentation presentation = new Presentation(activity, display);
+      View view = new View(activity);
+      presentation.setContentView(view);
+      presentation.show();
+      idleMainLooper();
+      AtomicInteger layouts = new AtomicInteger();
+      view.getViewTreeObserver().addOnGlobalLayoutListener(layouts::incrementAndGet);
+
+      // This resizes the window to the size it already has.
+      ShadowDisplayManager.setSupportedModes(
+          displayId, new Display.Mode(/* modeId= */ 1, 960, 540, /* refreshRate= */ 90f));
+
+      assertThat(layouts.get()).isEqualTo(0);
+      presentation.dismiss();
+    }
   }
 }
