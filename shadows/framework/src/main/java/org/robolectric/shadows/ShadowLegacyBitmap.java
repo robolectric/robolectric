@@ -14,6 +14,7 @@ import static org.robolectric.versioning.VersionCalculator.POST_CINNAMON_BUN;
 
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
+import android.graphics.Gainmap;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -41,6 +42,8 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Constructor;
+import org.robolectric.util.reflector.ForType;
 
 @SuppressWarnings({"UnusedDeclaration"})
 @Implements(value = Bitmap.class, isInAndroidSdk = false)
@@ -187,6 +190,9 @@ public class ShadowLegacyBitmap extends ShadowBitmap {
     if (RuntimeEnvironment.getApiLevel() >= O) {
       shadowNewBitmap.colorSpace = shadowSrcBitmap.colorSpace;
     }
+    if (RuntimeEnvironment.getApiLevel() >= UPSIDE_DOWN_CAKE) {
+      copyGainmap(src, newBitmap);
+    }
     return newBitmap;
   }
 
@@ -288,7 +294,31 @@ public class ShadowLegacyBitmap extends ShadowBitmap {
     if (RuntimeEnvironment.getApiLevel() >= O) {
       shadowBitmap.colorSpace = shadowSrcBitmap.colorSpace;
     }
+    if (RuntimeEnvironment.getApiLevel() >= UPSIDE_DOWN_CAKE) {
+      copyGainmap(src, scaledBitmap);
+    }
     return scaledBitmap;
+  }
+
+  /**
+   * Gives {@code bitmap}, created from {@code source}, a copy of the gainmap of {@code source} like
+   * the framework does: it keeps its size relative to the image, with blank contents.
+   */
+  private static void copyGainmap(Bitmap source, Bitmap bitmap) {
+    if (source.isRecycled() || !source.hasGainmap()) {
+      return;
+    }
+    Gainmap gainmap = source.getGainmap();
+    Bitmap contents = gainmap.getGainmapContents();
+    float scaleX = contents.getWidth() / (float) source.getWidth();
+    float scaleY = contents.getHeight() / (float) source.getHeight();
+    int width = Math.round(bitmap.getWidth() * scaleX);
+    int height = Math.round(bitmap.getHeight() * scaleY);
+    if (width == 0 || height == 0) {
+      return; // the framework drops a gainmap that is scaled away entirely
+    }
+    Bitmap newContents = Bitmap.createBitmap(width, height, contents.getConfig());
+    bitmap.setGainmap(reflector(GainmapReflector.class).newGainmap(gainmap, newContents));
   }
 
   @Implementation(minSdk = POST_CINNAMON_BUN)
@@ -936,5 +966,11 @@ public class ShadowLegacyBitmap extends ShadowBitmap {
 
   void setBufferedImage(BufferedImage bufferedImage) {
     this.bufferedImage = bufferedImage;
+  }
+
+  @ForType(Gainmap.class)
+  private interface GainmapReflector {
+    @Constructor
+    Gainmap newGainmap(Gainmap gainmap, Bitmap gainmapContents);
   }
 }

@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static com.google.common.truth.Truth.assertThat;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -10,6 +11,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Gainmap;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -769,6 +771,69 @@ public class ShadowBitmapTest {
     Bitmap original = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
 
     assertThat(original.asShared().isMutable()).isFalse();
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void createBitmap_withMatrix_keepsGainmap() {
+    Bitmap source = createWithGainmap(200, 100, 100, 50);
+    Matrix matrix = new Matrix();
+    matrix.postRotate(90);
+
+    Bitmap bitmap = Bitmap.createBitmap(source, 0, 0, 200, 100, matrix, true);
+
+    Gainmap gainmap = bitmap.getGainmap();
+    assertThat(gainmap).isNotSameInstanceAs(source.getGainmap());
+    assertThat(gainmap.getRatioMax()).isEqualTo(new float[] {2, 3, 4});
+    assertThat(gainmap.getGainmapContents().getWidth()).isEqualTo(50);
+    assertThat(gainmap.getGainmapContents().getHeight()).isEqualTo(100);
+    gainmap.setRatioMax(5, 6, 7);
+    assertThat(source.getGainmap().getRatioMax()).isEqualTo(new float[] {2, 3, 4});
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void createBitmap_subset_keepsGainmap() {
+    Bitmap source = createWithGainmap(200, 100, 100, 50);
+
+    Bitmap bitmap = Bitmap.createBitmap(source, 50, 0, 100, 100);
+
+    Bitmap contents = bitmap.getGainmap().getGainmapContents();
+    assertThat(contents.getWidth()).isEqualTo(50);
+    assertThat(contents.getHeight()).isEqualTo(50);
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void createScaledBitmap_keepsGainmap() {
+    Bitmap source = createWithGainmap(200, 100, 100, 50);
+
+    Bitmap bitmap = Bitmap.createScaledBitmap(source, 100, 50, false);
+
+    Gainmap gainmap = bitmap.getGainmap();
+    assertThat(gainmap.getRatioMax()).isEqualTo(new float[] {2, 3, 4});
+    assertThat(gainmap.getGainmapContents().getWidth()).isEqualTo(50);
+    assertThat(gainmap.getGainmapContents().getHeight()).isEqualTo(25);
+  }
+
+  @Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void createScaledBitmap_dropsGainmapScaledAwayEntirely() {
+    Bitmap source = createWithGainmap(200, 100, 2, 1);
+
+    Bitmap bitmap = Bitmap.createScaledBitmap(source, 20, 10, false);
+
+    assertThat(bitmap.hasGainmap()).isFalse();
+  }
+
+  private static Bitmap createWithGainmap(
+      int width, int height, int gainmapWidth, int gainmapHeight) {
+    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    Gainmap gainmap =
+        new Gainmap(Bitmap.createBitmap(gainmapWidth, gainmapHeight, Bitmap.Config.ALPHA_8));
+    gainmap.setRatioMax(2, 3, 4);
+    bitmap.setGainmap(gainmap);
+    return bitmap;
   }
 
   private static Bitmap create(String name) {
