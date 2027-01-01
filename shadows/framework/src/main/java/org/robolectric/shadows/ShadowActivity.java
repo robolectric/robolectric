@@ -56,6 +56,7 @@ import android.view.MenuInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.window.SplashScreen;
 import com.android.internal.app.IVoiceInteractor;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,7 +67,6 @@ import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.android.internal.WindowConfigurations;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Filter.Order;
 import org.robolectric.annotation.HiddenApi;
@@ -129,7 +129,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
   private boolean hasReportedFullyDrawn = false;
   private boolean isInPictureInPictureMode = false;
   @Nullable private PictureInPictureParams pictureInPictureParams;
-  private Object splashScreen = null;
+  private SplashScreen splashScreen = null;
   private boolean showWhenLocked = false;
   private boolean turnScreenOn = false;
   private boolean isTaskMovedToBack = false;
@@ -468,7 +468,7 @@ public class ShadowActivity extends ShadowContextThemeWrapper {
    * @return fake SplashScreen
    */
   @Implementation(minSdk = S)
-  protected synchronized @ClassName("android.window.SplashScreen") Object getSplashScreen() {
+  protected synchronized SplashScreen getSplashScreen() {
     if (splashScreen == null) {
       splashScreen = new RoboSplashScreen();
     }

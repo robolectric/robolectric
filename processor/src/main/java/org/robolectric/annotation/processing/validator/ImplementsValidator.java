@@ -3,6 +3,7 @@ package org.robolectric.annotation.processing.validator;
 import static org.robolectric.annotation.processing.validator.ImplementationValidator.METHODS_ALLOWED_TO_BE_PUBLIC;
 
 import com.google.auto.common.MoreElements;
+import com.google.auto.common.MoreTypes;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +20,8 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.tools.Diagnostic.Kind;
@@ -41,6 +44,7 @@ public class ImplementsValidator extends Validator {
 
   private final Kind checkKind;
   private final SdkStore sdkStore;
+  private final MinCompileSdk minCompileSdk;
   private final boolean allowInDev;
 
   /** Supported modes for validation of {@link Implementation} methods against SDKs. */
@@ -55,12 +59,14 @@ public class ImplementsValidator extends Validator {
       ProcessingEnvironment env,
       SdkCheckMode sdkCheckMode,
       SdkStore sdkStore,
+      MinCompileSdk minCompileSdk,
       boolean allowInDev) {
     super(model, env, IMPLEMENTS_CLASS);
 
     this.sdkCheckMode = sdkCheckMode;
     this.checkKind = sdkCheckMode == SdkCheckMode.WARN ? Kind.WARNING : Kind.ERROR;
     this.sdkStore = sdkStore;
+    this.minCompileSdk = minCompileSdk;
     this.allowInDev = allowInDev;
   }
 
@@ -176,6 +182,7 @@ public class ImplementsValidator extends Validator {
       }
     }
     problems.recount(messager, shadowClassElem);
+    verifyMemberTypesExist(shadowClassElem, classMinSdk, classMaxSdk);
     for (Element memberElement : ElementFilter.methodsIn(shadowClassElem.getEnclosedElements())) {
       ExecutableElement methodElement = MoreElements.asExecutable(memberElement);
 
@@ -204,6 +211,71 @@ public class ImplementsValidator extends Validator {
         }
       }
     }
+  }
+
+  /**
+   * Reports the types of the shadow's fields and methods that would be missing at runtime. Java
+   * resolves all of them when Robolectric lists the shadow's members, even for methods that don't
+   * apply to the SDK. {@link ClassNameValidator} reports the opposite case, a {@code @ClassName}
+   * that isn't necessary.
+   *
+   * <p>This doesn't see the methods that javac makes for lambdas.
+   */
+  private void verifyMemberTypesExist(
+      TypeElement shadowClassElem, int classMinSdk, int classMaxSdk) {
+    if (sdkCheckMode == SdkCheckMode.OFF || !minCompileSdk.isAvailable()) {
+      return;
+    }
+    List<SdkStore.Sdk> sdks = sdkStore.sdksMatching(classMinSdk, classMaxSdk);
+    for (VariableElement field : ElementFilter.fieldsIn(shadowClassElem.getEnclosedElements())) {
+      verifyTypeExists(field.asType(), field, "make this field an Object", sdks);
+    }
+    for (ExecutableElement method :
+        ElementFilter.methodsIn(shadowClassElem.getEnclosedElements())) {
+      // @ClassName only has an effect on methods that are matched with a framework method.
+      boolean isShadowMethod =
+          method.getAnnotation(Implementation.class) != null
+              || method.getAnnotation(Filter.class) != null;
+      String object = isShadowMethod ? "a @ClassName Object" : "an Object";
+      verifyTypeExists(method.getReturnType(), method, "return " + object, sdks);
+      for (VariableElement parameter : method.getParameters()) {
+        verifyTypeExists(parameter.asType(), parameter, "make this parameter " + object, sdks);
+      }
+      for (TypeMirror thrownType : method.getThrownTypes()) {
+        verifyTypeExists(thrownType, method, "don't declare that this method throws it", sdks);
+      }
+    }
+  }
+
+  private void verifyTypeExists(
+      TypeMirror type, Element element, String solution, List<SdkStore.Sdk> sdks) {
+    TypeMirror erasedType = types.erasure(type);
+    while (erasedType.getKind() == TypeKind.ARRAY) {
+      erasedType = MoreTypes.asArray(erasedType).getComponentType();
+    }
+    if (erasedType.getKind() != TypeKind.DECLARED) {
+      return;
+    }
+    String className = elements.getBinaryName(MoreTypes.asTypeElement(erasedType)).toString();
+    // The JDK has the java and javax classes, and classes that no SDK has aren't Android's.
+    if (className.startsWith("java.")
+        || className.startsWith("javax.")
+        || minCompileSdk.hasClass(className)
+        || !sdkStore.hasClass(className)) {
+      return;
+    }
+    Problems problems = new Problems(this.checkKind);
+    for (SdkStore.Sdk sdk : sdks) {
+      if (sdk.getClassInfo(className) == null) {
+        problems.add(
+            className
+                + " isn't in the android.jar of the oldest supported compileSdk, so "
+                + solution
+                + ". It is missing",
+            sdk.sdkInfo.apiLevel);
+      }
+    }
+    problems.recount(messager, element);
   }
 
   private void verifySdkMethod(

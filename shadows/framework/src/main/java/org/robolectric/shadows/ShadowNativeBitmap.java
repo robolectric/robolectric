@@ -16,6 +16,7 @@ import static org.robolectric.versioning.VersionCalculator.POST_CINNAMON_BUN;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.ColorSpace.Rgb.TransferParameters;
+import android.graphics.Gainmap;
 import android.graphics.Matrix;
 import android.hardware.HardwareBuffer;
 import android.os.Parcel;
@@ -32,7 +33,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Resetter;
@@ -491,8 +491,7 @@ public class ShadowNativeBitmap extends ShadowBitmap {
    * method must be present in Android U and below to avoid an UnsatisfiedLinkError.
    */
   @Implementation(minSdk = UPSIDE_DOWN_CAKE)
-  protected static @ClassName("android.graphics.Gainmap") Object nativeExtractGainmap(
-      long nativePtr) {
+  protected static Gainmap nativeExtractGainmap(long nativePtr) {
     // No-op implementation
     return null;
   }

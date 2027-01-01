@@ -32,7 +32,6 @@ import android.util.LongSparseArray;
 import android.util.LongSparseLongArray;
 import com.android.internal.app.IAppOpsService;
 import com.google.auto.value.AutoValue;
-import com.google.common.base.Preconditions;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Multimap;
@@ -51,7 +50,6 @@ import java.util.stream.IntStream;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -467,17 +465,12 @@ public class ShadowAppOpsManager {
   @RequiresApi(api = S)
   @Implementation(minSdk = S)
   protected int noteProxyOpNoThrow(
-      int op,
-      @ClassName("android.content.AttributionSource") Object attributionSource,
-      String message,
-      boolean skipProxyOperation) {
-    Preconditions.checkArgument(attributionSource instanceof AttributionSource);
-    AttributionSource castedAttributionSource = (AttributionSource) attributionSource;
+      int op, AttributionSource attributionSource, String message, boolean skipProxyOperation) {
     return noteProxyOpNoThrow(
         op,
-        castedAttributionSource.getNextPackageName(),
-        castedAttributionSource.getNextUid(),
-        castedAttributionSource.getNextAttributionTag(),
+        attributionSource.getNextPackageName(),
+        attributionSource.getNextUid(),
+        attributionSource.getNextAttributionTag(),
         message);
   }
 

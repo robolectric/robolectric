@@ -4,10 +4,10 @@ import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.graphics.Bitmap;
+import android.graphics.Gainmap;
 import android.graphics.Matrix;
 import com.google.common.base.Preconditions;
 import java.io.InputStream;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -137,7 +137,7 @@ public abstract class ShadowBitmap {
   public abstract void setDescription(String s);
 
   @Implementation(minSdk = UPSIDE_DOWN_CAKE)
-  protected void setGainmap(@ClassName("android.graphics.Gainmap") Object gainmap) {
+  protected void setGainmap(Gainmap gainmap) {
     Preconditions.checkState(!realBitmap.isRecycled(), "Bitmap is recycled");
     reflector(BitmapReflector.class, realBitmap).setGainmap(gainmap);
   }
@@ -157,10 +157,10 @@ public abstract class ShadowBitmap {
     long getNativePtr();
 
     @Accessor("mGainmap")
-    void setGainmap(Object gainmap);
+    void setGainmap(Gainmap gainmap);
 
     @Direct
-    Object getGainmap();
+    Gainmap getGainmap();
 
     @Accessor("mId")
     long getId();

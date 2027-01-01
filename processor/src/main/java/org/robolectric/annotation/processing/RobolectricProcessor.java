@@ -25,6 +25,7 @@ import org.robolectric.annotation.processing.validator.FilterValidator;
 import org.robolectric.annotation.processing.validator.ImplementationValidator;
 import org.robolectric.annotation.processing.validator.ImplementsValidator;
 import org.robolectric.annotation.processing.validator.ImplementsValidator.SdkCheckMode;
+import org.robolectric.annotation.processing.validator.MinCompileSdk;
 import org.robolectric.annotation.processing.validator.RealObjectValidator;
 import org.robolectric.annotation.processing.validator.ResetterValidator;
 import org.robolectric.annotation.processing.validator.SdkStore;
@@ -46,6 +47,12 @@ public class RobolectricProcessor extends AbstractProcessor {
   private static final String DISABLE_INDEVELOPMENT =
       "org.robolectric.annotation.processing.disableInDevelopment";
 
+  /**
+   * The {@code android.jar} of the oldest {@code compileSdk} that the shadows have to work with.
+   */
+  private static final String MIN_COMPILE_SDK_JAR =
+      "org.robolectric.annotation.processing.minCompileSdkJar";
+
   /** required for Android Development. */
   private static final String VALIDATE_COMPILE_SDKS =
       "org.robolectric.annotation.processing.validateCompileSdk";
@@ -56,6 +63,7 @@ public class RobolectricProcessor extends AbstractProcessor {
   private String shadowPackage;
   private boolean shouldInstrumentPackages;
   private int priority;
+  private String minCompileSdkJar;
   private ImplementsValidator.SdkCheckMode sdkCheckMode;
   private String sdksFile;
   private Map<String, String> options;
@@ -97,10 +105,14 @@ public class RobolectricProcessor extends AbstractProcessor {
     SdkStore sdkStore =
         new SdkStore(sdksFile, validateCompiledSdk, overrideSdkLocation, overrideSdkInfo);
 
-    addValidator(new ClassNameValidator(model, environment, sdkStore));
+    MinCompileSdk minCompileSdk = new MinCompileSdk(minCompileSdkJar);
+
+    addValidator(new ClassNameValidator(model, environment, sdkStore, minCompileSdk));
     addValidator(new ImplementationValidator(model, environment));
     addValidator(new FilterValidator(model, environment));
-    addValidator(new ImplementsValidator(model, environment, sdkCheckMode, sdkStore, allowInDev));
+    addValidator(
+        new ImplementsValidator(
+            model, environment, sdkCheckMode, sdkStore, minCompileSdk, allowInDev));
     addValidator(new RealObjectValidator(model, environment));
     addValidator(new ResetterValidator(model, environment));
   }
@@ -160,6 +172,7 @@ public class RobolectricProcessor extends AbstractProcessor {
           "true".equalsIgnoreCase(options.getOrDefault(VALIDATE_COMPILE_SDKS, "false"));
       this.sdksFile = getSdksFile(options, SDKS_FILE);
       this.priority = Integer.parseInt(options.getOrDefault(PRIORITY, "0"));
+      this.minCompileSdkJar = options.get(MIN_COMPILE_SDK_JAR);
       this.allowInDev =
           !"true".equalsIgnoreCase(options.getOrDefault(DISABLE_INDEVELOPMENT, "false"));
       if (this.shadowPackage == null) {

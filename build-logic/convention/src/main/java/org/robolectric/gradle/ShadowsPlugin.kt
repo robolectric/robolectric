@@ -6,13 +6,16 @@ import com.android.SdkConstants.FD_MAIN
 import com.android.SdkConstants.SRC_FOLDER
 import java.io.File
 import java.util.jar.JarFile
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.compile.JavaCompile
@@ -20,6 +23,7 @@ import org.gradle.api.tasks.javadoc.Javadoc
 import org.gradle.jvm.tasks.Jar
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.extra
+import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.withType
 import org.gradle.process.CommandLineArgumentProvider
@@ -58,6 +62,7 @@ class ShadowsPlugin : Plugin<Project> {
           packageName = shadows.packageName,
           sdkCheckMode = shadows.sdkCheckMode,
           sdksFile = sdksFile,
+          minCompileSdkJar = project.minCompileSdkJar(shadows.sdkCheckMode),
         ),
       )
     }
@@ -111,17 +116,59 @@ class ShadowsPlugin : Plugin<Project> {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
     private val sdksFile: Provider<RegularFile>,
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    private val minCompileSdkJar: Provider<RegularFile>,
   ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> {
-      return listOf(
+      return listOfNotNull(
         "-Aorg.robolectric.annotation.processing.shadowPackage=${packageName.get()}",
         "-Aorg.robolectric.annotation.processing.sdkCheckMode=${sdkCheckMode.get()}",
         "-Aorg.robolectric.annotation.processing.sdks=${sdksFile.get().asFile}",
+        minCompileSdkJar.orNull?.let {
+          "-Aorg.robolectric.annotation.processing.minCompileSdkJar=${it.asFile}"
+        },
       )
     }
   }
 
   private companion object {
+    /**
+     * Returns the android.jar of the oldest supported compileSdk, or nothing if the SDK checks are
+     * off.
+     */
+    private fun Project.minCompileSdkJar(sdkCheckMode: Provider<String>): Provider<RegularFile> {
+      val minCompileSdk =
+        extensions
+          .getByType<VersionCatalogsExtension>()
+          .named("libs")
+          .findVersion("min-compile-sdk")
+          .get()
+          .requiredVersion
+      val androidHome = providers.environmentVariable("ANDROID_HOME").orElse("")
+
+      return layout.file(
+        sdkCheckMode
+          .filter { it != "OFF" }
+          .zip(androidHome) { _, home ->
+            if (home.isEmpty()) {
+              throw GradleException("Environment variable ANDROID_HOME is not set.")
+            }
+            val androidJar = File(home, "platforms/android-$minCompileSdk/android.jar")
+            if (!androidJar.isFile) {
+              throw GradleException(
+                "android.jar $minCompileSdk, which the shadows are checked against, not found at " +
+                  "$androidJar. Download it through Android SDK Manager, or install the `Android " +
+                  "SDK Command-line tools` and run `sdkmanager " +
+                  "\"platforms;android-$minCompileSdk\"`.",
+              )
+            }
+            androidJar
+          },
+      )
+    }
+
     private fun checkForFile(jar: File, name: String) {
       val hasFile = JarFile(jar).entries().asSequence().any { it.name == name }
 

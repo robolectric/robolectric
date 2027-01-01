@@ -358,9 +358,8 @@ public class ShadowTelephonyManager {
   }
 
   @Implementation(minSdk = S)
-  public void registerTelephonyCallback(
-      Executor executor, @ClassName("android.telephony.TelephonyCallback") Object callback) {
-    Preconditions.checkArgument(callback instanceof TelephonyCallback);
+  public void registerTelephonyCallback(Executor executor, TelephonyCallback callback) {
+    Preconditions.checkArgument(callback != null);
     lastTelephonyCallback = callback;
     initTelephonyCallback(callback);
     telephonyCallbackRegistrations.add(callback);
@@ -368,15 +367,12 @@ public class ShadowTelephonyManager {
 
   @Implementation(minSdk = TIRAMISU)
   protected void registerTelephonyCallback(
-      int includeLocationData,
-      Executor executor,
-      @ClassName("android.telephony.TelephonyCallback") Object callback) {
+      int includeLocationData, Executor executor, TelephonyCallback callback) {
     registerTelephonyCallback(executor, callback);
   }
 
   @Implementation(minSdk = S)
-  public void unregisterTelephonyCallback(
-      @ClassName("android.telephony.TelephonyCallback") Object callback) {
+  public void unregisterTelephonyCallback(TelephonyCallback callback) {
     telephonyCallbackRegistrations.remove(callback);
   }
 

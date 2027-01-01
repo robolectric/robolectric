@@ -11,11 +11,11 @@ import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.content.res.ApkAssets;
 import android.content.res.AssetManager;
+import android.content.res.loader.AssetsProvider;
 import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -155,11 +155,7 @@ public class ShadowArscApkAssets9 extends ShadowApkAssets {
 
   @Implementation(minSdk = R)
   protected static long nativeLoad(
-      int format,
-      String javaPath,
-      int flags,
-      @ClassName("android.content.res.loader.AssetsProvider") Object assetsProvider)
-      throws IOException {
+      int format, String javaPath, int flags, AssetsProvider assetsProvider) throws IOException {
     boolean system = (flags & PROPERTY_SYSTEM) == PROPERTY_SYSTEM;
     boolean overlay = (flags & PROPERTY_OVERLAY) == PROPERTY_OVERLAY;
     boolean forceSharedLib = (flags & PROPERTY_DYNAMIC) == PROPERTY_DYNAMIC;
@@ -216,7 +212,7 @@ public class ShadowArscApkAssets9 extends ShadowApkAssets {
       FileDescriptor fileDescriptor,
       String friendlyName,
       int propertyFlags,
-      @ClassName("android.content.res.loader.AssetsProvider") Object assetsProvider)
+      AssetsProvider assetsProvider)
       throws IOException {
     CppApkAssets apkAssets = CppApkAssets.loadArscFromFd(fileDescriptor);
     if (apkAssets == null) {

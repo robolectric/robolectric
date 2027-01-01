@@ -23,7 +23,6 @@ import java.util.Queue;
 import java.util.concurrent.Executor;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -197,8 +196,8 @@ public class ShadowSpeechRecognizer {
   protected void checkRecognitionSupport(
       @Nonnull Intent recognizerIntent,
       @Nonnull Executor executor,
-      @Nonnull @ClassName("android.speech.RecognitionSupportCallback") Object supportListener) {
-    Preconditions.checkArgument(supportListener instanceof RecognitionSupportCallback);
+      @Nonnull RecognitionSupportCallback supportListener) {
+    Preconditions.checkArgument(supportListener != null);
 
     ShadowSpeechRecognizerState shadowState = getState();
     shadowState.recognitionSupportExecutor = executor;
@@ -222,15 +221,15 @@ public class ShadowSpeechRecognizer {
 
     ShadowSpeechRecognizerState shadowState = getState();
     shadowState.recognitionSupportExecutor.execute(() ->
-        ((RecognitionSupportCallback) shadowState.recognitionSupportCallback)
-            .onSupportResult((RecognitionSupport) recognitionSupport));
+        shadowState.recognitionSupportCallback.onSupportResult(
+            (RecognitionSupport) recognitionSupport));
   }
 
   @RequiresApi(VERSION_CODES.TIRAMISU)
   public void triggerSupportError(int error) {
     ShadowSpeechRecognizerState shadowState = getState();
     shadowState.recognitionSupportExecutor.execute(
-        () -> ((RecognitionSupportCallback) shadowState.recognitionSupportCallback).onError(error));
+        () -> shadowState.recognitionSupportCallback.onError(error));
   }
 
   /**
@@ -282,7 +281,7 @@ public class ShadowSpeechRecognizer {
     private Intent recognizerIntent;
     private RecognitionListener recognitionListener;
     private Executor recognitionSupportExecutor;
-    private /*RecognitionSupportCallback*/ Object recognitionSupportCallback;
+    private RecognitionSupportCallback recognitionSupportCallback;
     @Nullable private Intent latestModelDownloadIntent;
   }
 

@@ -14,13 +14,13 @@ import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.VerifiedInputEvent;
 import android.view.VerifiedKeyEvent;
 import android.view.VerifiedMotionEvent;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.SetMultimap;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -138,8 +138,7 @@ public class ShadowInputManager {
    * native code.
    */
   @Implementation(minSdk = R)
-  protected @ClassName("android.view.VerifiedInputEvent") Object verifyInputEvent(
-      InputEvent inputEvent) {
+  protected VerifiedInputEvent verifyInputEvent(InputEvent inputEvent) {
     if (inputEvent instanceof MotionEvent) {
       MotionEvent motionEvent = (MotionEvent) inputEvent;
       return new VerifiedMotionEvent(

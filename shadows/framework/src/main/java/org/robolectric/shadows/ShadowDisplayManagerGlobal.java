@@ -321,12 +321,10 @@ public class ShadowDisplayManagerGlobal {
     // but the delegate class is private, triggering the EffectivelyPrivate warning.
     @SuppressWarnings({"EffectivelyPrivate", "unused"})
     public int createVirtualDisplay(
-        @ClassName("android.hardware.display.VirtualDisplayConfig")
-            Object virtualDisplayConfigObject,
+        VirtualDisplayConfig config,
         IVirtualDisplayCallback callbackWrapper,
         IMediaProjection projectionToken,
         String packageName) {
-      VirtualDisplayConfig config = (VirtualDisplayConfig) virtualDisplayConfigObject;
       return createVirtualDisplayInternal(config, callbackWrapper, packageName);
     }
 
@@ -335,12 +333,10 @@ public class ShadowDisplayManagerGlobal {
     // but the delegate class is private, triggering the EffectivelyPrivate warning.
     @SuppressWarnings({"EffectivelyPrivate", "unused"})
     public int createVirtualDisplay(
-        @ClassName("android.hardware.display.VirtualDisplayConfig")
-            Object virtualDisplayConfigObject,
+        VirtualDisplayConfig config,
         IVirtualDisplayCallback callbackWrapper,
         @ClassName("android.companion.virtual.IVirtualDevice") Object virtualDeviceToken,
         String packageName) {
-      VirtualDisplayConfig config = (VirtualDisplayConfig) virtualDisplayConfigObject;
       return createVirtualDisplayInternal(config, callbackWrapper, packageName);
     }
 

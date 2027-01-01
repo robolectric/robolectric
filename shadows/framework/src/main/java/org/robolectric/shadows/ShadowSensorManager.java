@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -187,8 +186,7 @@ public class ShadowSensorManager {
   }
 
   @Implementation(minSdk = O)
-  protected @ClassName("android.hardware.SensorDirectChannel") Object createDirectChannel(
-      MemoryFile mem) {
+  protected SensorDirectChannel createDirectChannel(MemoryFile mem) {
     return ReflectionHelpers.callConstructor(
         SensorDirectChannel.class,
         ClassParameter.from(SensorManager.class, realObject),
