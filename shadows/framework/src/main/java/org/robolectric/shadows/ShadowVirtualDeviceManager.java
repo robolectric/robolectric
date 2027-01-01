@@ -77,8 +77,8 @@ public class ShadowVirtualDeviceManager {
 
   private static final List<VirtualDeviceManager.VirtualDevice> mVirtualDevices =
       new CopyOnWriteArrayList<>();
-  private static final Map<VirtualDeviceListener, Executor> virtualDeviceListeners =
-      new ConcurrentHashMap<>();
+  // These are VirtualDeviceListeners, which SDK 34 doesn't have.
+  private static final Map<Object, Executor> virtualDeviceListeners = new ConcurrentHashMap<>();
   private Context context;
   private IVirtualDeviceManager service;
 
@@ -195,12 +195,17 @@ public class ShadowVirtualDeviceManager {
   }
 
   @Filter(minSdk = VANILLA_ICE_CREAM, order = Order.AFTER)
-  protected void registerVirtualDeviceListener(Executor executor, VirtualDeviceListener listener) {
+  protected void registerVirtualDeviceListener(
+      Executor executor,
+      @ClassName("android.companion.virtual.VirtualDeviceManager$VirtualDeviceListener")
+          Object listener) {
     virtualDeviceListeners.put(listener, executor);
   }
 
   @Filter(minSdk = VANILLA_ICE_CREAM, order = Order.AFTER)
-  protected void unregisterVirtualDeviceListener(VirtualDeviceListener listener) {
+  protected void unregisterVirtualDeviceListener(
+      @ClassName("android.companion.virtual.VirtualDeviceManager$VirtualDeviceListener")
+          Object listener) {
     virtualDeviceListeners.remove(listener);
   }
 
@@ -628,17 +633,19 @@ public class ShadowVirtualDeviceManager {
   }
 
   private static void maybeNotifyVirtualDeviceCreated(int deviceId) {
-    maybeNotifyVirtualDeviceListeners(listener -> listener.onVirtualDeviceCreated(deviceId));
+    maybeNotifyVirtualDeviceListeners(
+        listener -> ((VirtualDeviceListener) listener).onVirtualDeviceCreated(deviceId));
   }
 
   private static void maybeNotifyVirtualDeviceClosed(int deviceId) {
-    maybeNotifyVirtualDeviceListeners(listener -> listener.onVirtualDeviceClosed(deviceId));
+    maybeNotifyVirtualDeviceListeners(
+        listener -> ((VirtualDeviceListener) listener).onVirtualDeviceClosed(deviceId));
   }
 
-  private static void maybeNotifyVirtualDeviceListeners(Consumer<VirtualDeviceListener> action) {
+  private static void maybeNotifyVirtualDeviceListeners(Consumer<Object> action) {
     if (getApiLevel() > UPSIDE_DOWN_CAKE) {
-      for (Map.Entry<VirtualDeviceListener, Executor> entry : virtualDeviceListeners.entrySet()) {
-        VirtualDeviceListener listener = entry.getKey();
+      for (Map.Entry<Object, Executor> entry : virtualDeviceListeners.entrySet()) {
+        Object listener = entry.getKey();
         Executor executor = entry.getValue();
         executor.execute(() -> action.accept(listener));
       }

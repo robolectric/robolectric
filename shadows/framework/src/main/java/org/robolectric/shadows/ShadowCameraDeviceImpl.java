@@ -8,7 +8,6 @@ import android.content.Context;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
-import android.hardware.camera2.CameraDevice.CameraDeviceSetup;
 import android.hardware.camera2.CameraDevice.StateCallback;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
@@ -24,6 +23,7 @@ import com.google.common.util.concurrent.MoreExecutors;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -48,7 +48,8 @@ public class ShadowCameraDeviceImpl {
       CameraManager cameraManager,
       int appTargetSdkVersion,
       Context ctx,
-      CameraDeviceSetup cameraDeviceSetup) {
+      @ClassName("android.hardware.camera2.CameraDevice$CameraDeviceSetup")
+          Object cameraDeviceSetup) {
     // When singleThreadedDeviceExecutor flag is set, this gets put on a background thread.
     // This isn't necessary for Robolectric as there is no real camera, so we default back to the
     // given executor.
@@ -65,7 +66,8 @@ public class ShadowCameraDeviceImpl {
       CameraManager cameraManager,
       int appTargetSdkVersion,
       Context ctx,
-      CameraDeviceSetup cameraDeviceSetup,
+      @ClassName("android.hardware.camera2.CameraDevice$CameraDeviceSetup")
+          Object cameraDeviceSetup,
       boolean unused) {
     // When singleThreadedDeviceExecutor flag is set, this gets put on a background thread.
     // This isn't necessary for Robolectric as there is no real camera, so we default back to the
