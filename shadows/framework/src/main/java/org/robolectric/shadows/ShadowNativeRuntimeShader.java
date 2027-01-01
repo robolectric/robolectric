@@ -8,6 +8,7 @@ import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
 
 import android.graphics.RuntimeShader;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -148,6 +149,20 @@ public class ShadowNativeRuntimeShader {
   private static final String RIPPLE_SHADER_31 =
       RIPPLE_SHADER_UNIFORMS_31 + RIPPLE_SHADER_LIB_31 + RIPPLE_SHADER_MAIN_31;
 
+  // SkSL implementations of the color functions that the native code from S does not have. They are
+  // kept on a single line so that line numbers in compile errors do not change.
+  private static final String TO_LINEAR_SRGB =
+      "half3 toLinearSrgb(half3 color) { half3 c = abs(color); return sign(color) * "
+          + "mix(c / 12.92, pow((c + 0.055) / 1.055, half3(2.4)), step(0.04045, c)); } ";
+  private static final String FROM_LINEAR_SRGB =
+      "half3 fromLinearSrgb(half3 color) { half3 c = abs(color); return sign(color) * "
+          + "mix(c * 12.92, 1.055 * pow(c, half3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); } ";
+
+  /**
+   * Compiles the shader with the native code from S. That code lacks {@code toLinearSrgb} and
+   * {@code fromLinearSrgb}, so programs calling them get an implementation that always converts
+   * from or to sRGB, whatever the color space of the destination is.
+   */
   @Implementation(minSdk = TIRAMISU, maxSdk = UPSIDE_DOWN_CAKE)
   protected void __constructor__(String sksl) {
     // This is a workaround for supporting RippleShader from T+ with the native code from S.
@@ -161,8 +176,19 @@ public class ShadowNativeRuntimeShader {
     } catch (ClassNotFoundException e) {
       throw new AssertionError(e);
     }
+    sksl = addFunctionIfMissing(sksl, "toLinearSrgb", TO_LINEAR_SRGB);
+    sksl = addFunctionIfMissing(sksl, "fromLinearSrgb", FROM_LINEAR_SRGB);
     Shadow.invokeConstructor(
         RuntimeShader.class, runtimeShader, ClassParameter.from(String.class, sksl));
+  }
+
+  /** Prepends {@code definition} if the program uses the function without defining it itself. */
+  private static String addFunctionIfMissing(String sksl, String name, String definition) {
+    if (!sksl.contains(name)
+        || Pattern.compile("\\b(half3|float3|vec3)\\s+" + name + "\\s*\\(").matcher(sksl).find()) {
+      return sksl;
+    }
+    return definition + sksl;
   }
 
   @Implementation(minSdk = R, maxSdk = UPSIDE_DOWN_CAKE)
