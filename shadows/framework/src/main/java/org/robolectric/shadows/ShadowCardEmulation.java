@@ -19,6 +19,7 @@ import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -200,9 +201,10 @@ public class ShadowCardEmulation {
    * Utility function that triggers NfcEventCallback listeners to call
    * onObserveModeDisabledInFirmware.
    */
-  public void triggerOnObserveModeDisabledInFirmware(@Nullable PollingFrame exitFrame) {
-    triggerNfcEventCallback(
-        callback -> ((NfcEventCallback) callback).onObserveModeDisabledInFirmware(exitFrame));
+  public void triggerOnObserveModeDisabledInFirmware(
+      @Nullable @ClassName("android.nfc.cardemulation.PollingFrame") Object exitFrame) {
+    triggerNfcEventCallback(callback ->
+        ((NfcEventCallback) callback).onObserveModeDisabledInFirmware((PollingFrame) exitFrame));
   }
 
   /**

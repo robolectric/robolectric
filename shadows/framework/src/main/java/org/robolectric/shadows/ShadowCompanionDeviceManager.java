@@ -192,9 +192,10 @@ public class ShadowCompanionDeviceManager {
   }
 
   @Implementation(minSdk = VERSION_CODES.BAKLAVA)
-  protected void startObservingDevicePresence(ObservingDevicePresenceRequest request) {
+  protected void startObservingDevicePresence(
+      @ClassName("android.companion.ObservingDevicePresenceRequest") Object request) {
     Objects.requireNonNull(request, "ObservingDevicePresenceRequest cannot be null");
-    int associationId = request.getAssociationId();
+    int associationId = ((ObservingDevicePresenceRequest) request).getAssociationId();
     lastObservingDevicePresenceRequestAssociationId = associationId;
     for (RoboAssociationInfo association : associations) {
       if (associationId == association.id()) {
