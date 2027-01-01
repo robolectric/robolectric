@@ -25,6 +25,7 @@ public class RobolectricModel {
   private final Helpers helpers;
   private final Map<TypeElement, ShadowInfo.Builder> shadows = new HashMap<>();
   private final Map<TypeElement, String> resetters = new HashMap<>();
+  private final Map<String, String> binderImplementations = new HashMap<>();
 
   RobolectricModel(ProcessingEnvironment environment) {
     this.helpers = new Helpers(environment);
@@ -56,6 +57,16 @@ public class RobolectricModel {
 
   public void addResetter(TypeElement shadowType, ExecutableElement resetter) {
     resetters.put(shadowType, resetter.getSimpleName().toString());
+  }
+
+  public void addBinderImplementation(TypeElement binderInterface, TypeElement implementation) {
+    binderImplementations.put(
+        helpers.getBinaryName(implementation), helpers.getBinaryName(binderInterface));
+  }
+
+  /** Returns the {@code @ImplementsBinder} classes, and the binder interface each implements. */
+  Map<String, String> getBinderImplementations() {
+    return binderImplementations;
   }
 
   ImmutableList<ShadowInfo> getShadows() {

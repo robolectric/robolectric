@@ -4,6 +4,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -81,7 +82,10 @@ public class ShadowProviderGeneratorTest {
 
   @Test
   public void priority_isAnnotated() {
-    assertThat(new ShadowProviderGenerator(ImmutableList.of(), "the.package", true, 1).generate())
+    assertThat(
+            new ShadowProviderGenerator(
+                    ImmutableList.of(), ImmutableMap.of(), "the.package", true, 1)
+                .generate())
         .contains("@javax.annotation.Priority(1)");
     assertThat(generate()).doesNotContain("Priority");
   }
@@ -97,6 +101,7 @@ public class ShadowProviderGeneratorTest {
     for (ShadowInfo.Builder shadow : shadows) {
       infos.add(shadow.build());
     }
-    return new ShadowProviderGenerator(infos.build(), "the.package", true, 0).generate();
+    return new ShadowProviderGenerator(infos.build(), ImmutableMap.of(), "the.package", true, 0)
+        .generate();
   }
 }

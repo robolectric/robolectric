@@ -18,6 +18,7 @@ import org.junit.runners.JUnit4
  * parsing, resetter collection, error handling, and edge cases. The generator itself is tested in
  * the `processor` module.
  */
+@Suppress("LargeClass")
 @OptIn(ExperimentalCompilerApi::class)
 @RunWith(JUnit4::class)
 class RobolectricKspCompileTest {
@@ -703,5 +704,52 @@ class RobolectricKspCompileTest {
     assertThat(content).contains("com.test.shadows.ValidTarget")
     assertThat(content).contains("com.test.shadows.ShadowValid")
     assertThat(content).doesNotContain("ShadowInvalid")
+  }
+
+  // ---------------------------------------------------------------------------
+  // Binder implementations
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun binderImplementation_shouldBeListed() {
+    val source =
+      SourceFile.kotlin(
+        "ThingBinder.kt",
+        """
+        package com.test.shadows
+        import org.robolectric.annotation.ImplementsBinder
+
+        interface IThing
+        @ImplementsBinder(IThing::class)
+        class ThingBinder
+        """,
+      )
+
+    val result = compile(source)
+    assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.OK)
+
+    val content = result.shadowsJavaContent()
+    assertThat(content).contains("getBinderImplementations()")
+    assertThat(content).contains("\"com.test.shadows.IThing\", \"com.test.shadows.ThingBinder\"")
+  }
+
+  @Test
+  fun implementsBinderOfClass_shouldFailCompilation() {
+    val source =
+      SourceFile.kotlin(
+        "ThingBinder.kt",
+        """
+        package com.test.shadows
+        import org.robolectric.annotation.ImplementsBinder
+
+        class Thing
+        @ImplementsBinder(Thing::class)
+        class ThingBinder
+        """,
+      )
+
+    val result = compile(source)
+    assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+    assertThat(result.messages).contains("@ImplementsBinder: <value> must be an interface")
   }
 }

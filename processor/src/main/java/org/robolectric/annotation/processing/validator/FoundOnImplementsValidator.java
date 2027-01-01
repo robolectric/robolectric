@@ -23,6 +23,12 @@ public abstract class FoundOnImplementsValidator extends Validator {
     super(model, env, annotationType);
   }
 
+  /** Initializes this validator for an element that is allowed outside of a shadow. */
+  protected final void initWithoutImplements(Element elem, Element p) {
+    super.init(elem, p);
+    imp = null;
+  }
+
   @Override
   public void init(Element elem, Element p) {
     super.init(elem, p);

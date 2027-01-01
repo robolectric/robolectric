@@ -1,12 +1,17 @@
 package org.robolectric.shadows;
 
 import static android.os.Build.VERSION_CODES.BAKLAVA;
+import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
+import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
+import static android.os.Build.VERSION_CODES.S_V2;
+import static android.os.Build.VERSION_CODES.TIRAMISU;
 import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+import static android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
 import static org.robolectric.RuntimeEnvironment.getApiLevel;
 import static org.robolectric.shadows.ShadowDisplayManager.createDefaultDisplay;
 import static org.robolectric.util.reflector.Reflector.reflector;
@@ -44,10 +49,12 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import javax.annotation.Nullable;
+import org.robolectric.android.internal.BinderImplementations;
 import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.ImplementsBinder;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
@@ -73,8 +80,6 @@ public class ShadowDisplayManagerGlobal {
   private final List<BrightnessChangeEvent> brightnessChangeEvents = new ArrayList<>();
   private Object defaultBrightnessConfiguration;
 
-  private DisplayManagerProxyDelegate mDm;
-
   @Resetter
   public static void reset() {
     clearInstance();
@@ -97,31 +102,27 @@ public class ShadowDisplayManagerGlobal {
   }
 
   private static void clearInstance() {
-    DisplayManagerGlobal oldInstance;
+    DisplayManagerImpl oldDisplayManager;
     synchronized (ShadowDisplayManagerGlobal.class) {
-      oldInstance = instance;
       instance = null;
+      oldDisplayManager =
+          (DisplayManagerImpl) BinderImplementations.removeImplementation(IDisplayManager.class);
     }
-    if (oldInstance != null) {
-      ShadowDisplayManagerGlobal shadowOldInstance = Shadow.extract(oldInstance);
-      if (shadowOldInstance != null && shadowOldInstance.mDm != null) {
-        shadowOldInstance.mDm.clearDisplayRemovalCallbacks();
-      }
+    if (oldDisplayManager != null) {
+      oldDisplayManager.clearDisplayRemovalCallbacks();
     }
   }
 
   @Implementation
   public static synchronized DisplayManagerGlobal getInstance() {
     if (instance == null) {
-      DisplayManagerProxyDelegate displayManagerProxyDelegate = new DisplayManagerProxyDelegate();
-      IDisplayManager proxy =
-          ReflectionHelpers.createDelegatingProxy(
-              IDisplayManager.class, displayManagerProxyDelegate);
-      instance = newDisplayManagerGlobal(proxy);
-      ShadowDisplayManagerGlobal shadow = Shadow.extract(instance);
-      shadow.mDm = displayManagerProxyDelegate;
+      instance = newDisplayManagerGlobal(BinderImplementations.createProxy(IDisplayManager.class));
     }
     return instance;
+  }
+
+  private static DisplayManagerImpl getDisplayManager() {
+    return (DisplayManagerImpl) BinderImplementations.getImplementation(IDisplayManager.class);
   }
 
   private static DisplayManagerGlobal newDisplayManagerGlobal(IDisplayManager displayManager) {
@@ -168,14 +169,14 @@ public class ShadowDisplayManagerGlobal {
   /** Returns the 'natural' dimensions of the default display. */
   @Implementation(minSdk = O_MR1)
   public Point getStableDisplaySize() throws RemoteException {
-    DisplayInfo defaultDisplayInfo = mDm.getDisplayInfo(Display.DEFAULT_DISPLAY);
+    DisplayInfo defaultDisplayInfo = getDisplayManager().getDisplayInfo(Display.DEFAULT_DISPLAY);
     return new Point(defaultDisplayInfo.getNaturalWidth(), defaultDisplayInfo.getNaturalHeight());
   }
 
   int addDisplay(DisplayInfo displayInfo) {
     fixNominalDimens(displayInfo);
 
-    return mDm.addDisplay(displayInfo);
+    return getDisplayManager().addDisplay(displayInfo);
   }
 
   private void fixNominalDimens(DisplayInfo displayInfo) {
@@ -186,33 +187,28 @@ public class ShadowDisplayManagerGlobal {
   }
 
   void changeDisplay(int displayId, DisplayInfo displayInfo) {
-    mDm.changeDisplay(displayId, displayInfo);
+    getDisplayManager().changeDisplay(displayId, displayInfo);
   }
 
   void removeDisplay(int displayId) {
-    mDm.removeDisplay(displayId);
+    getDisplayManager().removeDisplay(displayId);
   }
 
   int getNextDisplayId() {
-    return mDm.nextDisplayId;
+    return getDisplayManager().nextDisplayId;
   }
 
   void registerDisplayRemovalCallback(int displayId, Runnable callback) {
-    mDm.registerDisplayRemovalCallback(displayId, callback);
+    getDisplayManager().registerDisplayRemovalCallback(displayId, callback);
   }
 
   void unregisterDisplayRemovalCallback(int displayId, Runnable callback) {
-    mDm.unregisterDisplayRemovalCallback(displayId, callback);
+    getDisplayManager().unregisterDisplayRemovalCallback(displayId, callback);
   }
 
-  /**
-   * A delegating proxy for the IDisplayManager system service.
-   *
-   * <p>The method signatures here must exactly match the IDisplayManager interface.
-   *
-   * @see ReflectionHelpers#createDelegatingProxy(Class, Object)
-   */
-  private static class DisplayManagerProxyDelegate {
+  /** Robolectric's {@link IDisplayManager}. */
+  @ImplementsBinder(IDisplayManager.class)
+  static class DisplayManagerImpl {
     private final TreeMap<Integer, DisplayInfo> displayInfos = new TreeMap<>();
     private int nextDisplayId = 0;
     private final CopyOnWriteArrayList<IDisplayManagerCallback> callbacks =
@@ -220,14 +216,14 @@ public class ShadowDisplayManagerGlobal {
     private final Map<IVirtualDisplayCallback, Integer> virtualDisplayIds = new HashMap<>();
     private final Map<Integer, Runnable> displayRemovedCallbacks = new HashMap<>();
 
-    // @Override
-    public DisplayInfo getDisplayInfo(int i) throws RemoteException {
+    @Implementation
+    protected DisplayInfo getDisplayInfo(int i) {
       DisplayInfo displayInfo = displayInfos.get(i);
       return displayInfo == null ? null : new DisplayInfo(displayInfo);
     }
 
-    // @Override // todo: use @Implements/@Implementation for signature checking
-    public int[] getDisplayIds() {
+    @Implementation(maxSdk = S_V2)
+    protected int[] getDisplayIds() {
       int[] ids = new int[displayInfos.size()];
       int i = 0;
       for (Integer displayId : displayInfos.keySet()) {
@@ -236,24 +232,21 @@ public class ShadowDisplayManagerGlobal {
       return ids;
     }
 
-    // Added in Android T
-    @SuppressWarnings("unused")
-    public int[] getDisplayIds(boolean ignoredIncludeDisabled) {
+    @Implementation(minSdk = TIRAMISU)
+    protected int[] getDisplayIds(boolean ignoredIncludeDisabled) {
       return getDisplayIds();
     }
 
-    // @Override
-    public void registerCallback(IDisplayManagerCallback iDisplayManagerCallback)
-        throws RemoteException {
+    @Implementation
+    protected void registerCallback(IDisplayManagerCallback iDisplayManagerCallback) {
       // The framework registers the same callback again when its event mask changes.
       // Keep one delivery per client as listeners are added and removed.
       this.callbacks.addIfAbsent(iDisplayManagerCallback);
     }
 
-    @SuppressWarnings("unused")
-    public void registerCallbackWithEventMask(
-        IDisplayManagerCallback iDisplayManagerCallback, long ignoredEventsMask)
-        throws RemoteException {
+    @Implementation(minSdk = S)
+    protected void registerCallbackWithEventMask(
+        IDisplayManagerCallback iDisplayManagerCallback, long ignoredEventsMask) {
       registerCallback(iDisplayManagerCallback);
     }
 
@@ -289,65 +282,24 @@ public class ShadowDisplayManagerGlobal {
       return flags;
     }
 
-    private int createVirtualDisplayInternal(
-        VirtualDisplayConfig config, IVirtualDisplayCallback callbackWrapper, String packageName) {
-      DisplayInfo displayInfo = new DisplayInfo();
-      displayInfo.flags = getVirtualDisplayFlags(config.getFlags());
-      if ((config.getFlags() & DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL)
-          != 0) {
-        displayInfo.removeMode = Display.REMOVE_MODE_DESTROY_CONTENT;
-      }
-      displayInfo.type = Display.TYPE_VIRTUAL;
-      displayInfo.name = config.getName();
-      displayInfo.logicalDensityDpi = config.getDensityDpi();
-      displayInfo.physicalXDpi = config.getDensityDpi();
-      displayInfo.physicalYDpi = config.getDensityDpi();
-      displayInfo.ownerPackageName = packageName;
-      displayInfo.ownerUid = Process.myUid();
-      displayInfo.appWidth = config.getWidth();
-      displayInfo.logicalWidth = config.getWidth();
-      displayInfo.appHeight = config.getHeight();
-      displayInfo.logicalHeight = config.getHeight();
-      displayInfo.state = Display.STATE_ON;
-      int id = addDisplay(displayInfo);
-      virtualDisplayIds.put(callbackWrapper, id);
-      return id;
-    }
-
-    // for android R+ (SDK 30+)
-    // Use Object here instead of VirtualDisplayConfig to avoid breaking projects that still
-    // compile against SDKs < R
-    // ReflectionHelpers.createDelegatingProxy requires delegate methods to be public,
-    // but the delegate class is private, triggering the EffectivelyPrivate warning.
-    @SuppressWarnings({"EffectivelyPrivate", "unused"})
-    public int createVirtualDisplay(
-        @ClassName("android.hardware.display.VirtualDisplayConfig")
-            Object virtualDisplayConfigObject,
-        IVirtualDisplayCallback callbackWrapper,
+    @Implementation(maxSdk = N_MR1)
+    protected int createVirtualDisplay(
+        IVirtualDisplayCallback callback,
         IMediaProjection projectionToken,
-        String packageName) {
-      VirtualDisplayConfig config = (VirtualDisplayConfig) virtualDisplayConfigObject;
-      return createVirtualDisplayInternal(config, callbackWrapper, packageName);
+        String packageName,
+        String name,
+        int width,
+        int height,
+        int densityDpi,
+        Surface surface,
+        int flags) {
+      return addVirtualDisplay(
+          callback, newVirtualDisplayInfo(packageName, name, width, height, densityDpi, flags));
     }
 
-    // for android T+ (SDK 33+) VDM path
-    // ReflectionHelpers.createDelegatingProxy requires delegate methods to be public,
-    // but the delegate class is private, triggering the EffectivelyPrivate warning.
-    @SuppressWarnings({"EffectivelyPrivate", "unused"})
-    public int createVirtualDisplay(
-        @ClassName("android.hardware.display.VirtualDisplayConfig")
-            Object virtualDisplayConfigObject,
-        IVirtualDisplayCallback callbackWrapper,
-        @ClassName("android.companion.virtual.IVirtualDevice") Object virtualDeviceToken,
-        String packageName) {
-      VirtualDisplayConfig config = (VirtualDisplayConfig) virtualDisplayConfigObject;
-      return createVirtualDisplayInternal(config, callbackWrapper, packageName);
-    }
-
-    // for android Q (SDK 29) and below
-    @SuppressWarnings("unused")
-    public int createVirtualDisplay(
-        IVirtualDisplayCallback callbackWrapper,
+    @Implementation(minSdk = O, maxSdk = Q)
+    protected int createVirtualDisplay(
+        IVirtualDisplayCallback callback,
         IMediaProjection projectionToken,
         String packageName,
         String name,
@@ -357,6 +309,34 @@ public class ShadowDisplayManagerGlobal {
         Surface surface,
         int flags,
         String uniqueId) {
+      return addVirtualDisplay(
+          callback, newVirtualDisplayInfo(packageName, name, width, height, densityDpi, flags));
+    }
+
+    @Implementation(minSdk = R)
+    protected int createVirtualDisplay(
+        @ClassName("android.hardware.display.VirtualDisplayConfig") Object virtualDisplayConfig,
+        IVirtualDisplayCallback callback,
+        IMediaProjection projectionToken,
+        String packageName) {
+      VirtualDisplayConfig config = (VirtualDisplayConfig) virtualDisplayConfig;
+      DisplayInfo displayInfo =
+          newVirtualDisplayInfo(
+              packageName,
+              config.getName(),
+              config.getWidth(),
+              config.getHeight(),
+              config.getDensityDpi(),
+              config.getFlags());
+      if ((config.getFlags() & DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL)
+          != 0) {
+        displayInfo.removeMode = Display.REMOVE_MODE_DESTROY_CONTENT;
+      }
+      return addVirtualDisplay(callback, displayInfo);
+    }
+
+    private static DisplayInfo newVirtualDisplayInfo(
+        String packageName, String name, int width, int height, int densityDpi, int flags) {
       DisplayInfo displayInfo = new DisplayInfo();
       displayInfo.flags = getVirtualDisplayFlags(flags);
       displayInfo.type = Display.TYPE_VIRTUAL;
@@ -371,14 +351,17 @@ public class ShadowDisplayManagerGlobal {
       displayInfo.appHeight = height;
       displayInfo.logicalHeight = height;
       displayInfo.state = Display.STATE_ON;
+      return displayInfo;
+    }
+
+    private int addVirtualDisplay(IVirtualDisplayCallback callback, DisplayInfo displayInfo) {
       int id = addDisplay(displayInfo);
-      virtualDisplayIds.put(callbackWrapper, id);
+      virtualDisplayIds.put(callback, id);
       return id;
     }
 
-    // for android U
-    @SuppressWarnings("unused")
-    public void resizeVirtualDisplay(
+    @Implementation
+    protected void resizeVirtualDisplay(
         IVirtualDisplayCallback token, int width, int height, int densityDpi) {
       Integer id = virtualDisplayIds.get(token);
       if (id == null) {
@@ -394,17 +377,15 @@ public class ShadowDisplayManagerGlobal {
       changeDisplay(id, displayInfo);
     }
 
-    // for android U
-    @SuppressWarnings("unused")
-    public void releaseVirtualDisplay(IVirtualDisplayCallback token) {
+    @Implementation
+    protected void releaseVirtualDisplay(IVirtualDisplayCallback token) {
       if (virtualDisplayIds.containsKey(token)) {
         removeDisplay(virtualDisplayIds.remove(token));
       }
     }
 
-    // for android Q through V
-    // @Override
-    public void setVirtualDisplayState(IVirtualDisplayCallback token, boolean isOn) {
+    @Implementation(minSdk = Q, maxSdk = VANILLA_ICE_CREAM)
+    protected void setVirtualDisplayState(IVirtualDisplayCallback token, boolean isOn) {
       Integer id = virtualDisplayIds.get(token);
       if (id == null) {
         return;
@@ -417,8 +398,8 @@ public class ShadowDisplayManagerGlobal {
       }
     }
 
-    @SuppressWarnings("unused")
-    public void setVirtualDisplaySurface(IVirtualDisplayCallback token, Surface surface) {
+    @Implementation
+    protected void setVirtualDisplaySurface(IVirtualDisplayCallback token, Surface surface) {
       // in post android V, the setVirtualDisplayState has been removed and the virtual device
       // state is propagated from system service
       // TODO: also check power group state if > android V

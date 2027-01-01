@@ -23,6 +23,7 @@ import org.robolectric.annotation.processing.generator.ShadowProviderGenerator;
 import org.robolectric.annotation.processing.validator.ClassNameValidator;
 import org.robolectric.annotation.processing.validator.FilterValidator;
 import org.robolectric.annotation.processing.validator.ImplementationValidator;
+import org.robolectric.annotation.processing.validator.ImplementsBinderValidator;
 import org.robolectric.annotation.processing.validator.ImplementsValidator;
 import org.robolectric.annotation.processing.validator.ImplementsValidator.SdkCheckMode;
 import org.robolectric.annotation.processing.validator.RealObjectValidator;
@@ -101,6 +102,8 @@ public class RobolectricProcessor extends AbstractProcessor {
     addValidator(new ImplementationValidator(model, environment));
     addValidator(new FilterValidator(model, environment));
     addValidator(new ImplementsValidator(model, environment, sdkCheckMode, sdkStore, allowInDev));
+    addValidator(
+        new ImplementsBinderValidator(model, environment, sdkCheckMode, sdkStore, allowInDev));
     addValidator(new RealObjectValidator(model, environment));
     addValidator(new ResetterValidator(model, environment));
   }
@@ -119,7 +122,11 @@ public class RobolectricProcessor extends AbstractProcessor {
     if (!generated) {
       ShadowProviderGenerator generator =
           new ShadowProviderGenerator(
-              model.getShadows(), shadowPackage, shouldInstrumentPackages, priority);
+              model.getShadows(),
+              model.getBinderImplementations(),
+              shadowPackage,
+              shouldInstrumentPackages,
+              priority);
       Filer filer = processingEnv.getFiler();
       try {
         write(
