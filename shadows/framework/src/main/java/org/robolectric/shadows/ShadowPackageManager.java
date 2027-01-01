@@ -109,7 +109,6 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.BiConsumer;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -1489,7 +1488,7 @@ public class ShadowPackageManager {
    * {@link PackageManager.Property#getPackageName()} names.
    */
   @VisibleForTesting
-  void addProperty(@ClassName("android.content.pm.PackageManager$Property") Object property) {
+  void addProperty(/* PackageManager.Property */ Object property) {
     PackageManager.Property p = (PackageManager.Property) property;
     synchronized (lock) {
       properties.put(propertyKey(p.getPackageName(), p.getClassName(), p.getName()), p);

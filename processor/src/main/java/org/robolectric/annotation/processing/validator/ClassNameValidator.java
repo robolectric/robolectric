@@ -13,12 +13,18 @@ import javax.lang.model.type.TypeMirror;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
+import org.robolectric.annotation.Filter;
+import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.processing.Helpers;
 import org.robolectric.annotation.processing.RobolectricModel;
 
 /**
- * Reports {@code @ClassName} usages whose class could be referenced directly instead.
+ * Reports {@code @ClassName} usages that have no effect, and those whose class could be referenced
+ * directly instead.
+ *
+ * <p>In a shadow, {@code @ClassName} is only used to match a method with the framework method it
+ * shadows, so it has no effect on members without {@code @Implementation} or {@code @Filter}.
  *
  * <p>A class can be referenced directly only if it is on the compile classpath, and if it exists
  * and is accessible from the annotated element in every SDK the enclosing shadow applies to.
@@ -58,7 +64,17 @@ public class ClassNameValidator extends Validator {
 
   private void checkClassName(@NonNull Element element, @Nullable AnnotationMirror annotation) {
     String className = getClassNameFromAnnotation(annotation);
-    if (className == null || isPublicMember(element)) {
+    if (className == null) {
+      return;
+    }
+    if (isShadowMemberWithoutFrameworkMethod(element)) {
+      error(
+          "@ClassName has no effect without @Implementation or @Filter. Use Object, and name "
+              + className
+              + " in a comment");
+      return;
+    }
+    if (isPublicMember(element)) {
       return;
     }
     if (elements.getTypeElement(className.replace('$', '.')) == null) {
@@ -86,9 +102,24 @@ public class ClassNameValidator extends Validator {
    * signatures are part of the public shadow API.
    */
   private static boolean isPublicMember(@NonNull Element element) {
-    Element member =
-        element.getKind() == ElementKind.PARAMETER ? element.getEnclosingElement() : element;
-    return member.getModifiers().contains(Modifier.PUBLIC);
+    return getMember(element).getModifiers().contains(Modifier.PUBLIC);
+  }
+
+  /**
+   * Returns whether {@code element} belongs to a member of a shadow that isn't matched with a
+   * framework method. Classes nested in a shadow, such as reflectors and proxy delegates, don't
+   * count, because their methods are matched in other ways.
+   */
+  private static boolean isShadowMemberWithoutFrameworkMethod(@NonNull Element element) {
+    Element member = getMember(element);
+    return member.getEnclosingElement().getAnnotation(Implements.class) != null
+        && member.getAnnotation(Implementation.class) == null
+        && member.getAnnotation(Filter.class) == null;
+  }
+
+  /** Returns the method of a parameter, or {@code element} itself if it isn't a parameter. */
+  private static Element getMember(@NonNull Element element) {
+    return element.getKind() == ElementKind.PARAMETER ? element.getEnclosingElement() : element;
   }
 
   /**
