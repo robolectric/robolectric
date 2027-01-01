@@ -225,8 +225,29 @@ public class ShadowNativeHardwareRenderer {
    */
   private static long lastHostVsyncNanos;
 
+  /** Whether RenderThread animations were disabled after HWUI's RenderThread started. */
+  private static boolean rtAnimationsDisabled;
+
+  /**
+   * Disables RenderThread animations once HWUI's RenderThread exists. Before that, HWUI keeps the
+   * setting until the RenderThread starts and reloads its properties, which from {@code
+   * VANILLA_ICE_CREAM} turns RenderThread animations back on.
+   */
+  private static void disableRtAnimationsOnRenderThread() {
+    if (rtAnimationsDisabled) {
+      return;
+    }
+    rtAnimationsDisabled = true;
+    if (RuntimeEnvironment.getApiLevel() >= VANILLA_ICE_CREAM) {
+      nSetRtAnimationsEnabledPostU(false);
+    } else {
+      nHackySetRTAnimationsEnabled(false);
+    }
+  }
+
   @Implementation
   protected int syncAndDrawFrame(FrameInfo frameInfo) {
+    disableRtAnimationsOnRenderThread();
     if (ShadowLooper.looperMode() == LooperMode.Mode.RUNNING) {
       // In RUNNING mode, SystemClock.uptimeNanos() is already tied to System.nanoTime(), so no
       // clock offset adjustment is needed.
@@ -498,15 +519,37 @@ public class ShadowNativeHardwareRenderer {
     HardwareRendererNatives.nSetHighContrastText(enabled);
   }
 
+  /**
+   * Keeps RenderThread animations disabled, whatever the framework asks for.
+   *
+   * <p>On a device, HWUI's RenderThread runs animations such as RenderNodeAnimators on its own
+   * vsync, drawing frames without the UI thread. Under Robolectric vsync is disabled and every
+   * frame is driven by the main thread's Choreographer, so frames that only the RenderThread draws
+   * are never shown or captured, and its animations only advance when the UI thread happens to draw
+   * for another reason. With RenderThread animations disabled, HWUI instead asks the UI thread to
+   * draw again while animations are running ({@code SYNC_REDRAW_REQUESTED}), which {@code
+   * ThreadedRenderer} turns into a {@code ViewRootImpl} invalidation, so every animation advances
+   * one Choreographer frame at a time. HWUI itself runs this way while a surface sync is in
+   * progress.
+   *
+   * @see #disableRtAnimationsOnRenderThread()
+   */
   @Implementation(minSdk = Q, maxSdk = S_V2)
   protected static void nHackySetRTAnimationsEnabled(boolean enabled) {
     DefaultNativeRuntimeLoader.injectAndLoad();
-    HardwareRendererNatives.nHackySetRTAnimationsEnabled(enabled);
+    HardwareRendererNatives.nHackySetRTAnimationsEnabled(false);
   }
 
+  /** Keeps RenderThread animations disabled; see {@link #nHackySetRTAnimationsEnabled}. */
   @Implementation(minSdk = TIRAMISU, maxSdk = UPSIDE_DOWN_CAKE)
   protected static void nSetRtAnimationsEnabled(boolean enabled) {
-    nHackySetRTAnimationsEnabled(enabled);
+    nHackySetRTAnimationsEnabled(false);
+  }
+
+  /** Keeps RenderThread animations disabled; see {@link #nHackySetRTAnimationsEnabled}. */
+  @Implementation(minSdk = VANILLA_ICE_CREAM, methodName = "nSetRtAnimationsEnabled")
+  protected static void nSetRtAnimationsEnabledPostU(boolean enabled) {
+    reflector(HardwareRendererReflector.class).nSetRtAnimationsEnabled(false);
   }
 
   @Implementation(maxSdk = UPSIDE_DOWN_CAKE)
@@ -651,6 +694,10 @@ public class ShadowNativeHardwareRenderer {
     @Static
     @Direct(format = DirectFormat.NATIVE)
     void nRemoveObserver(long nativeProxy, long nativeObserver);
+
+    @Static
+    @Direct(format = DirectFormat.NATIVE)
+    void nSetRtAnimationsEnabled(boolean enabled);
   }
 
   /** Shadow picker for {@link HardwareRenderer}. */
