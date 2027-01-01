@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Resetter;
@@ -46,8 +47,9 @@ public class ShadowWallpaperManager {
   private static Bitmap homeScreenImage = null;
   private static Rect lockScreenVisibleCropHint = null;
   private static Rect homeScreenVisibleCropHint = null;
-  private static WallpaperDescription lockScreenDescription = null;
-  private static WallpaperDescription homeScreenDescription = null;
+  // These are WallpaperDescriptions, which SDKs before 36 don't have.
+  private static Object lockScreenDescription = null;
+  private static Object homeScreenDescription = null;
   private static boolean lockScreenAllowBackup = false;
   private static boolean homeScreenAllowBackup = false;
   private static boolean isWallpaperAllowed = true;
@@ -121,13 +123,17 @@ public class ShadowWallpaperManager {
    */
   @Implementation(minSdk = BAKLAVA)
   protected int setBitmapWithDescription(
-      Bitmap fullImage, WallpaperDescription description, boolean allowBackup, int which)
+      Bitmap fullImage,
+      @ClassName("android.app.wallpaper.WallpaperDescription") Object description,
+      boolean allowBackup,
+      int which)
       throws IOException {
     if (fullImage == null) {
       throw new IllegalArgumentException("Bitmap cannot be null");
     }
-    for (int i = 0; i < description.getCropHints().size(); i++) {
-      validateRect(description.getCropHints().valueAt(i));
+    SparseArray<Rect> cropHints = ((WallpaperDescription) description).getCropHints();
+    for (int i = 0; i < cropHints.size(); i++) {
+      validateRect(cropHints.valueAt(i));
     }
     if ((which & (WallpaperManager.FLAG_SYSTEM | WallpaperManager.FLAG_LOCK)) == 0) {
       return 0;
@@ -152,10 +158,14 @@ public class ShadowWallpaperManager {
    */
   @Implementation(minSdk = BAKLAVA)
   protected int setStreamWithDescription(
-      InputStream bitmapData, WallpaperDescription description, boolean allowBackup, int which)
+      InputStream bitmapData,
+      @ClassName("android.app.wallpaper.WallpaperDescription") Object description,
+      boolean allowBackup,
+      int which)
       throws IOException {
-    for (int i = 0; i < description.getCropHints().size(); i++) {
-      validateRect(description.getCropHints().valueAt(i));
+    SparseArray<Rect> cropHints = ((WallpaperDescription) description).getCropHints();
+    for (int i = 0; i < cropHints.size(); i++) {
+      validateRect(cropHints.valueAt(i));
     }
     if ((which & (WallpaperManager.FLAG_SYSTEM | WallpaperManager.FLAG_LOCK)) == 0) {
       return 0;
@@ -165,7 +175,7 @@ public class ShadowWallpaperManager {
     return 1;
   }
 
-  private static void setDescription(WallpaperDescription description, int which) {
+  private static void setDescription(Object description, int which) {
     if ((which & WallpaperManager.FLAG_LOCK) == WallpaperManager.FLAG_LOCK) {
       lockScreenDescription = description;
     }
@@ -267,9 +277,9 @@ public class ShadowWallpaperManager {
   @Nullable
   public SparseArray<Rect> getCropHints(int which) {
     if (which == WallpaperManager.FLAG_LOCK && lockScreenDescription != null) {
-      return lockScreenDescription.getCropHints();
+      return ((WallpaperDescription) lockScreenDescription).getCropHints();
     } else if (which == WallpaperManager.FLAG_SYSTEM && homeScreenDescription != null) {
-      return homeScreenDescription.getCropHints();
+      return ((WallpaperDescription) homeScreenDescription).getCropHints();
     }
     return null;
   }
@@ -282,7 +292,7 @@ public class ShadowWallpaperManager {
    *     null} if no wallpaper description was set.
    */
   @Nullable
-  public WallpaperDescription getDescription(int which) {
+  public @ClassName("android.app.wallpaper.WallpaperDescription") Object getDescription(int which) {
     if (which == WallpaperManager.FLAG_LOCK) {
       return lockScreenDescription;
     } else if (which == WallpaperManager.FLAG_SYSTEM) {
@@ -299,7 +309,8 @@ public class ShadowWallpaperManager {
    *     null} if no wallpaper description was set.
    */
   @Nullable
-  public WallpaperDescription getWallpaperDescription(int which) {
+  public @ClassName("android.app.wallpaper.WallpaperDescription") Object getWallpaperDescription(
+      int which) {
     if (which == WallpaperManager.FLAG_LOCK) {
       return lockScreenDescription;
     } else if (which == WallpaperManager.FLAG_SYSTEM) {
@@ -557,11 +568,11 @@ public class ShadowWallpaperManager {
     lockScreenVisibleCropHint = null;
     homeScreenVisibleCropHint = null;
     if (lockScreenDescription != null) {
-      lockScreenDescription.getCropHints().clear();
+      ((WallpaperDescription) lockScreenDescription).getCropHints().clear();
       lockScreenDescription = null;
     }
     if (homeScreenDescription != null) {
-      homeScreenDescription.getCropHints().clear();
+      ((WallpaperDescription) homeScreenDescription).getCropHints().clear();
       homeScreenDescription = null;
     }
     isWallpaperAllowed = true;

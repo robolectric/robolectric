@@ -3,7 +3,6 @@ package org.robolectric.shadows;
 import static android.telephony.satellite.SatelliteManager.SATELLITE_MODEM_STATE_OFF;
 import static android.telephony.satellite.SatelliteManager.SATELLITE_RESULT_ERROR;
 import static android.telephony.satellite.SatelliteManager.SATELLITE_RESULT_SUCCESS;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 
 import android.annotation.CallbackExecutor;
 import android.annotation.NonNull;
@@ -35,6 +34,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Resetter;
@@ -201,12 +201,13 @@ public class ShadowSatelliteManager {
   @Implementation(minSdk = VERSION_CODES.BAKLAVA)
   protected void registerStateChangeListener(
       @NonNull @CallbackExecutor Executor executor,
-      @NonNull SatelliteStateChangeListener listener) {
+      @NonNull @ClassName("android.telephony.satellite.SatelliteStateChangeListener")
+          Object listener) {
     Preconditions.checkNotNull(executor);
     Preconditions.checkNotNull(listener);
     unregisterStateChangeListener(listener); // Replace if already registered (e.g. executor change)
     SatelliteStateChangeListenerWrapper wrapper =
-        new SatelliteStateChangeListenerWrapper(listener, executor);
+        new SatelliteStateChangeListenerWrapper((SatelliteStateChangeListener) listener, executor);
     stateChangeListeners.add(wrapper);
     Boolean enabled = lastEnabledState.get();
     if (enabled != null) {
@@ -215,7 +216,9 @@ public class ShadowSatelliteManager {
   }
 
   @Implementation(minSdk = VERSION_CODES.BAKLAVA)
-  protected void unregisterStateChangeListener(@NonNull SatelliteStateChangeListener listener) {
+  protected void unregisterStateChangeListener(
+      @NonNull @ClassName("android.telephony.satellite.SatelliteStateChangeListener")
+          Object listener) {
     Preconditions.checkNotNull(listener);
     stateChangeListeners.removeIf(wrapper -> wrapper.listener == listener);
   }
@@ -234,7 +237,12 @@ public class ShadowSatelliteManager {
 
   /** Returns an immutable set of all currently registered {@link SatelliteStateChangeListener}s. */
   public Set<SatelliteStateChangeListener> getStateChangeListeners() {
-    return stateChangeListeners.stream().map(w -> w.listener).collect(toImmutableSet());
+    // This isn't a stream because a lambda's parameter and return types are part of this class.
+    ImmutableSet.Builder<SatelliteStateChangeListener> listeners = ImmutableSet.builder();
+    for (SatelliteStateChangeListenerWrapper wrapper : stateChangeListeners) {
+      listeners.add(wrapper.listener);
+    }
+    return listeners.build();
   }
 
   @Implementation(minSdk = VERSION_CODES.BAKLAVA)

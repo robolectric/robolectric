@@ -11,6 +11,7 @@ import com.google.common.collect.ImmutableList;
 import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nullable;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Filter.Order;
 import org.robolectric.annotation.Implements;
@@ -33,19 +34,20 @@ public class ShadowMediaRouter2 {
   }
 
   @Filter(minSdk = VANILLA_ICE_CREAM, order = Order.BEFORE)
-  protected void requestScan(ScanRequest request) {
+  protected void requestScan(@ClassName("android.media.MediaRouter2$ScanRequest") Object request) {
     if (scanSecurityException != null) {
       throw scanSecurityException;
     }
-    scanRequests.add(request);
+    scanRequests.add((ScanRequest) request);
   }
 
   @Filter(minSdk = VANILLA_ICE_CREAM, order = Order.BEFORE)
-  protected void cancelScanRequest(ScanToken token) {
+  protected void cancelScanRequest(
+      @ClassName("android.media.MediaRouter2$ScanToken") Object token) {
     if (scanSecurityException != null) {
       throw scanSecurityException;
     }
-    cancelledScanTokens.add(token);
+    cancelledScanTokens.add((ScanToken) token);
   }
 
   /** Returns all active scan requests. */
