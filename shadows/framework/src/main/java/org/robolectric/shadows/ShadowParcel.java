@@ -5,6 +5,7 @@ import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.TIRAMISU;
+import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.os.BadParcelableException;
 import android.os.IBinder;
@@ -30,14 +31,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.HiddenApi;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.res.android.NativeObjRegistry;
+import org.robolectric.util.OsUtil;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
+import org.robolectric.util.reflector.Accessor;
+import org.robolectric.util.reflector.Constructor;
+import org.robolectric.util.reflector.ForType;
 
 /**
  * Robolectric's {@link Parcel} pretends to be backed by a byte buffer, closely matching {@link
@@ -1134,19 +1140,51 @@ public class ShadowParcel {
   @SuppressWarnings("robolectric.ShadowReturnTypeMismatch")
   @Implementation
   protected static long nativeWriteFileDescriptor(long nativePtr, FileDescriptor val) {
-    // The Java version of FileDescriptor stored the fd in a field called "fd", and the Android
-    // version changed the field name to "descriptor". But it looks like Robolectric uses the
-    // Java version of FileDescriptor instead of the Android version.
-    int fd = ReflectionHelpers.getField(val, "fd");
-    NATIVE_BYTE_BUFFER_REGISTRY.getNativeObject(nativePtr).writeInt(fd);
+    ByteBuffer buffer = NATIVE_BYTE_BUFFER_REGISTRY.getNativeObject(nativePtr);
+    if (RuntimeEnvironment.getApiLevel() >= O_MR1 && ShadowSharedMemory.isSharedMemory(val)) {
+      // Keep the association with the backing file even if the sender closes before a read.
+      buffer.writeValue(Integer.BYTES, val);
+    } else {
+      buffer.writeInt(getFd(val));
+    }
     return nativeDataPosition(nativePtr);
   }
 
   @Implementation
   protected static FileDescriptor nativeReadFileDescriptor(long nativePtr) {
-    int fd = NATIVE_BYTE_BUFFER_REGISTRY.getNativeObject(nativePtr).readInt();
-    return ReflectionHelpers.callConstructor(
-        FileDescriptor.class, ClassParameter.from(int.class, fd));
+    ByteBuffer buffer = NATIVE_BYTE_BUFFER_REGISTRY.getNativeObject(nativePtr);
+    if (buffer.peek() instanceof FileDescriptor) {
+      return ShadowSharedMemory.duplicate(
+          buffer.readValue(null, FileDescriptor.class, /* allowNull= */ false));
+    }
+    return newFileDescriptor(buffer.readInt());
+  }
+
+  /** Returns a new {@link FileDescriptor} for a number returned by {@link #getFd}. */
+  private static FileDescriptor newFileDescriptor(int fd) {
+    FileDescriptor fileDescriptor = reflector(FileDescriptorReflector.class).newFileDescriptor(fd);
+    if (OsUtil.isWindows()) {
+      FileDescriptorReflector reflector = reflector(FileDescriptorReflector.class, fileDescriptor);
+      // The constructor only looks up the handles of the standard streams.
+      if (reflector.getHandle() == -1) {
+        reflector.setHandle(fd);
+        reflector.setFd(-1);
+      }
+    }
+    return fileDescriptor;
+  }
+
+  /**
+   * Returns the number that the operating system uses for an open file.
+   *
+   * <p>Robolectric uses the JDK's {@link FileDescriptor}, which stores it in the field "fd" and not
+   * in "descriptor" like Android's. For files on Windows, "fd" is -1 and "handle" has the number.
+   */
+  private static int getFd(FileDescriptor fileDescriptor) {
+    FileDescriptorReflector reflector = reflector(FileDescriptorReflector.class, fileDescriptor);
+    int fd = reflector.getFd();
+    // Windows only uses the lower 32 bits of a handle.
+    return fd == -1 && OsUtil.isWindows() ? (int) reflector.getHandle() : fd;
   }
 
   @Implementation(minSdk = R)
@@ -1172,5 +1210,23 @@ public class ShadowParcel {
   @Resetter
   public static void reset() {
     pairedCreators.clear();
+  }
+
+  @ForType(FileDescriptor.class)
+  interface FileDescriptorReflector {
+    @Constructor
+    FileDescriptor newFileDescriptor(int fd);
+
+    @Accessor("fd")
+    int getFd();
+
+    @Accessor("fd")
+    void setFd(int fd);
+
+    @Accessor("handle")
+    long getHandle();
+
+    @Accessor("handle")
+    void setHandle(long handle);
   }
 }

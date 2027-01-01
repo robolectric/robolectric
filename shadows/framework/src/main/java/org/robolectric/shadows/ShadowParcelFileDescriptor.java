@@ -1,5 +1,6 @@
 package org.robolectric.shadows;
 
+import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE;
 import static org.robolectric.shadow.api.Shadow.invokeConstructor;
 import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
@@ -33,6 +34,7 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Accessor;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
 
@@ -251,6 +253,8 @@ public class ShadowParcelFileDescriptor {
       return;
     }
 
+    ParcelFileDescriptorReflector descriptor =
+        reflector(ParcelFileDescriptorReflector.class, realParcelFd);
     if (file != null) {
       if (fileIdPledgedOnClose != 0) {
         // Don't actually close 'file'! Instead stash it where our Parcel reader(s) can find it.
@@ -264,9 +268,12 @@ public class ShadowParcelFileDescriptor {
         tempFile.delete();
       }
       file.close();
+    } else if (RuntimeEnvironment.getApiLevel() >= O_MR1) {
+      // Android releases the descriptor from its Java wrapper before calling the stubbed Os.close.
+      ShadowSharedMemory.closeFile(descriptor.getRawFileDescriptor());
     }
 
-    reflector(ParcelFileDescriptorReflector.class, realParcelFd).close();
+    descriptor.close();
     closed = true;
     if (handler != null && onCloseListener != null) {
       handler.post(() -> onCloseListener.onClose(null));
@@ -328,5 +335,8 @@ public class ShadowParcelFileDescriptor {
 
     @Direct
     FileDescriptor getFileDescriptor();
+
+    @Accessor("mFd")
+    FileDescriptor getRawFileDescriptor();
   }
 }
