@@ -266,7 +266,7 @@ class RobolectricKspCompileTest {
     assertThat(content)
       .contains(
         "SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(" +
-          "\"com.test.shadows.Outer\$Inner\", \"com.test.shadows.ShadowNested\"))",
+          $$""""com.test.shadows.Outer$Inner", "com.test.shadows.ShadowNested"))""",
       )
   }
 
@@ -491,7 +491,7 @@ class RobolectricKspCompileTest {
     assertThat(content)
       .contains(
         "SHADOWS.add(new AbstractMap.SimpleImmutableEntry<>(" +
-          "\"com.test.shadows.Outer\$Inner\", \"com.test.shadows.ShadowInner\"))",
+          $$""""com.test.shadows.Outer$Inner", "com.test.shadows.ShadowInner"))""",
       )
   }
 
