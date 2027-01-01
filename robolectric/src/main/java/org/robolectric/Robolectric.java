@@ -468,11 +468,19 @@ public class Robolectric {
     return ReflectionHelpers.callConstructor(providerClass);
   }
 
+  /**
+   * Returns the factory a test registered, for example with {@link
+   * androidx.test.ext.junit.rules.AppComponentFactoryRule}, or else the app's own one, if any.
+   */
   @Nullable
   @RequiresApi(api = P)
   private static AppComponentFactory getAppComponentFactory(final LoadedApk loadedApk) {
     if (RuntimeEnvironment.getApiLevel() < P) {
       return null;
+    }
+    AppComponentFactory testFactory = ActivityInstantiator.getTestAppComponentFactory();
+    if (testFactory != null) {
+      return testFactory;
     }
     if (loadedApk == null || loadedApk.getApplicationInfo().appComponentFactory == null) {
       return null;
