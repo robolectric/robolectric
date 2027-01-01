@@ -153,7 +153,7 @@ public class ShadowPackageManager {
   private static final Map<String, PackageInfo> packageArchiveInfo = new HashMap<>();
   static final Map<String, PackageStats> packageStatsMap = new HashMap<>();
   static final Map<String, String> packageInstallerMap = new HashMap<>();
-  static final Map<String, Object> packageInstallSourceInfoMap = new HashMap<>();
+  static final Map<String, InstallSourceInfo> packageInstallSourceInfoMap = new HashMap<>();
   static final Map<Integer, String[]> packagesForUid = new HashMap<>();
   static final Map<String, Integer> uidForPackage = new HashMap<>();
 

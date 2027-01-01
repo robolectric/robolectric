@@ -188,7 +188,7 @@ public class ShadowDisplayManagerGlobalTest {
         ReflectionHelpers.callInstanceMethod(
             mDm,
             "createVirtualDisplay",
-            ClassParameter.from(Object.class, config),
+            ClassParameter.from(VirtualDisplayConfig.class, config),
             ClassParameter.from(callbackClass, callback),
             ClassParameter.from(Object.class, virtualDevice),
             ClassParameter.from(String.class, packageName));
@@ -218,7 +218,7 @@ public class ShadowDisplayManagerGlobalTest {
         ReflectionHelpers.callInstanceMethod(
             mDm,
             "createVirtualDisplay",
-            ClassParameter.from(Object.class, config),
+            ClassParameter.from(VirtualDisplayConfig.class, config),
             ClassParameter.from(callbackClass, callback),
             ClassParameter.from(mediaProjectionClass, mediaProjection),
             ClassParameter.from(String.class, packageName));

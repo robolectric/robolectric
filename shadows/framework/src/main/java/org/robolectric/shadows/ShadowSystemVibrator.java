@@ -11,13 +11,13 @@ import android.media.AudioAttributes;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemVibrator;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.vibrator.VibrationEffectSegment;
 import com.google.common.base.Preconditions;
 import java.util.List;
 import java.util.Optional;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
@@ -113,13 +113,13 @@ public class ShadowSystemVibrator extends ShadowVibrator {
   protected void vibrate(
       int uid,
       String opPkg,
-      @ClassName("android.os.VibrationEffect") Object effect,
+      VibrationEffect effect,
       String reason,
-      @ClassName("android.os.VibrationAttributes") Object attributes) {
+      VibrationAttributes attributes) {
     // The SystemVibrator#vibrate needs effect NonNull.
-    Preconditions.checkArgument(effect instanceof VibrationEffect);
+    Preconditions.checkArgument(effect != null);
     // The SystemVibrator#vibrate needs attributes NonNull.
-    Preconditions.checkArgument(attributes instanceof android.os.VibrationAttributes);
+    Preconditions.checkArgument(attributes != null);
     if (effect instanceof VibrationEffect.Composed) {
       VibrationEffect.Composed composedEffect = (VibrationEffect.Composed) effect;
       vibrationAttributesFromLastVibration = attributes;

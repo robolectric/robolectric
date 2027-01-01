@@ -29,20 +29,26 @@ import org.robolectric.annotation.processing.RobolectricModel;
  * <p>A class can be referenced directly only if it is on the compile classpath, and if it exists
  * and is accessible from the annotated element in every SDK the enclosing shadow applies to.
  * Robolectric resolves all the method signatures of a shadow on each of these SDKs, so referencing
- * a class that is missing from one of them would fail with a {@link NoClassDefFoundError}.
+ * a class that is missing from one of them would fail with a {@link NoClassDefFoundError}. A class
+ * that is public in the {@link MinCompileSdk} isn't missing there, because it is taken from the
+ * project's {@code android.jar}. {@link ImplementsValidator} reports the opposite case, a direct
+ * reference that needs {@code @ClassName}.
  *
- * <p>Usages on public members are not reported, because these members can be called from projects
- * compiled against the public Android SDK stubs, which don't contain hidden classes.
+ * <p>Usages of hidden classes on public members are not reported, because these members can be
+ * called from projects compiled against the public Android SDK stubs, which don't contain them.
  */
 public class ClassNameValidator extends Validator {
   private final SdkStore sdkStore;
+  private final MinCompileSdk minCompileSdk;
 
   public ClassNameValidator(
       @NonNull RobolectricModel model,
       @NonNull ProcessingEnvironment env,
-      @NonNull SdkStore sdkStore) {
+      @NonNull SdkStore sdkStore,
+      @NonNull MinCompileSdk minCompileSdk) {
     super(model, env, "org.robolectric.annotation.ClassName");
     this.sdkStore = sdkStore;
+    this.minCompileSdk = minCompileSdk;
   }
 
   @Override
@@ -74,7 +80,7 @@ public class ClassNameValidator extends Validator {
               + " in a comment");
       return;
     }
-    if (isPublicMember(element)) {
+    if (isPublicMember(element) && !minCompileSdk.hasClass(className)) {
       return;
     }
     if (elements.getTypeElement(className.replace('$', '.')) == null) {
@@ -124,8 +130,8 @@ public class ClassNameValidator extends Validator {
 
   /**
    * Returns whether {@code className} exists and is accessible from {@code element} in every SDK
-   * the enclosing shadow applies to. Returns {@code false} if no SDK matches, as availability can't
-   * be confirmed then.
+   * the enclosing shadow applies to, or is taken from the {@code android.jar} there. Returns {@code
+   * false} if no SDK matches, as availability can't be confirmed then.
    */
   private boolean isClassAvailableInAllSdks(@NonNull Element element, @NonNull String className) {
     Implements implementsAnnotation = findImplementsAnnotation(element);
@@ -137,11 +143,30 @@ public class ClassNameValidator extends Validator {
     }
     String packageName = elements.getPackageOf(element).getQualifiedName().toString();
     for (SdkStore.Sdk sdk : sdks) {
+      if (isTakenFromAndroidJar(sdk, className)) {
+        continue;
+      }
       if (!isClassAccessible(sdk, className, packageName)) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * Returns whether {@code className} is missing from {@code sdk}, and the project's {@code
+   * android.jar} can stand in for it.
+   *
+   * <p>It can't for a nested class if the SDK has the enclosing class. The SDK's enclosing class
+   * doesn't list the nested one then, and looking up how they are related, as Mockito does to mock
+   * the shadow, fails with an {@link IncompatibleClassChangeError}.
+   */
+  private boolean isTakenFromAndroidJar(SdkStore.@NonNull Sdk sdk, @NonNull String className) {
+    if (sdk.getClassInfo(className) != null || !minCompileSdk.hasClass(className)) {
+      return false;
+    }
+    int lastDollar = className.lastIndexOf('$');
+    return lastDollar == -1 || sdk.getClassInfo(className.substring(0, lastDollar)) == null;
   }
 
   private static @Nullable Implements findImplementsAnnotation(@NonNull Element element) {

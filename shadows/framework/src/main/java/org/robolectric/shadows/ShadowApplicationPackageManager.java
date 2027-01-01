@@ -54,6 +54,7 @@ import android.content.pm.FeatureInfo;
 import android.content.pm.IPackageDataObserver;
 import android.content.pm.IPackageDeleteObserver;
 import android.content.pm.IPackageStatsObserver;
+import android.content.pm.InstallSourceInfo;
 import android.content.pm.InstrumentationInfo;
 import android.content.pm.IntentFilterVerificationInfo;
 import android.content.pm.ModuleInfo;
@@ -186,7 +187,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
       List<ModuleInfo> result = new ArrayList<>();
       for (String moduleName : moduleInfos.keySet()) {
         try {
-          ModuleInfo moduleInfo = (ModuleInfo) getModuleInfo(moduleName, flags);
+          ModuleInfo moduleInfo = getModuleInfo(moduleName, flags);
           result.add(moduleInfo);
         } catch (NameNotFoundException e) {
           Log.i(TAG, String.format("Module %s filtered out: %s", moduleName, e.getMessage()));
@@ -197,12 +198,11 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation(minSdk = Q)
-  protected @ClassName("android.content.pm.ModuleInfo") Object getModuleInfo(
-      String packageName, int flags) throws NameNotFoundException {
+  protected ModuleInfo getModuleInfo(String packageName, int flags) throws NameNotFoundException {
     synchronized (lock) {
       // Double checks that the respective package matches and is not disabled
       getPackageInfo(packageName, flags);
-      Object info = moduleInfos.get(packageName);
+      ModuleInfo info = moduleInfos.get(packageName);
       if (info == null) {
         throw new NameNotFoundException("Module: " + packageName + " is not installed.");
       }
@@ -1159,8 +1159,8 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation(minSdk = R)
-  protected @ClassName("android.content.pm.InstallSourceInfo") Object getInstallSourceInfo(
-      String packageName) throws NameNotFoundException {
+  protected InstallSourceInfo getInstallSourceInfo(String packageName)
+      throws NameNotFoundException {
     if (!packageInstallSourceInfoMap.containsKey(packageName)) {
       throw new NameNotFoundException("Package is not installed: " + packageName);
     } else {
@@ -2348,8 +2348,7 @@ public class ShadowApplicationPackageManager extends ShadowPackageManager {
   }
 
   @Implementation(minSdk = O)
-  protected @ClassName("android.content.pm.ChangedPackages") Object getChangedPackages(
-      int sequenceNumber) {
+  protected ChangedPackages getChangedPackages(int sequenceNumber) {
     if (sequenceNumber < 0 || sequenceNumberChangedPackagesMap.get(sequenceNumber).isEmpty()) {
       return null;
     }

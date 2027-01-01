@@ -92,12 +92,13 @@ jobs:
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
 
-      # Arm's ubuntu-24.04-arm image omits the Android SDK that the x86_64 images include.
+      # Arm's ubuntu-24.04-arm image omits the Android SDK that the x86_64 images include, and the
+      # macOS images omit SDK 34, which the shadows are checked against.
       - name: Set up Android SDK
-        if: matrix.setup-android-sdk
+        if: matrix.setup-android-sdk || runner.os == 'macOS'
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-36'
+          packages: 'platform-tools platforms;android-34 platforms;android-36'
 
       - name: Set the default minSdk of the native graphics tests
         if: matrix.nativegraphics-min-sdk

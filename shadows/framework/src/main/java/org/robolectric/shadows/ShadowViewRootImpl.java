@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -74,16 +73,14 @@ public class ShadowViewRootImpl {
 
   @Implementation(minSdk = VANILLA_ICE_CREAM)
   protected boolean draw(
-      boolean fullRedrawNeeded,
-      @ClassName("android.window.SurfaceSyncGroup") Object activeSyncGroupObj,
-      boolean syncBuffer) {
+      boolean fullRedrawNeeded, SurfaceSyncGroup activeSyncGroup, boolean syncBuffer) {
     boolean result =
         PerfStatsCollector.getInstance()
             .measure(
                 "ViewRootImpl-draw",
                 () ->
                     reflector(ViewRootImplVICReflector.class, realObject)
-                        .draw(fullRedrawNeeded, (SurfaceSyncGroup) activeSyncGroupObj, syncBuffer));
+                        .draw(fullRedrawNeeded, activeSyncGroup, syncBuffer));
     if (result) {
       for (OnDrawListener listener : globalDrawListeners) {
         listener.onDraw();

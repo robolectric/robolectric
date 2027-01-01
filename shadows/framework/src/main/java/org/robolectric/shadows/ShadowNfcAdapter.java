@@ -25,7 +25,6 @@ import android.os.RemoteException;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.Map;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -365,12 +364,11 @@ public class ShadowNfcAdapter {
     return true;
   }
 
-  // TODO: use NfcAntennaInfo when minimum supported compile SDK is >= android U
   @Implementation(minSdk = UPSIDE_DOWN_CAKE)
-  protected @ClassName("android.nfc.NfcAntennaInfo") Object getNfcAntennaInfo() {
+  protected NfcAntennaInfo getNfcAntennaInfo() {
     if (hasLostNfcService()) {
       // NfcAdapter deals with the loss by itself, so it fails or recovers like on a device.
-      Object antennaInfoWithoutService =
+      NfcAntennaInfo antennaInfoWithoutService =
           reflector(NfcAdapterReflector.class, nfcAdapter).getNfcAntennaInfo();
       if (hasLostNfcService()) {
         return antennaInfoWithoutService;
@@ -461,7 +459,6 @@ public class ShadowNfcAdapter {
     return ndefPushMessage;
   }
 
-  // TODO: use NfcAntennaInfo when minimum supported compile SDK is >= android U
   public synchronized void setNfcAntennaInfo(Object /* NfcAntennaInfo */ nfcAntennaInfo) {
     this.nfcAntennaInfo = (NfcAntennaInfo) nfcAntennaInfo;
   }
@@ -546,8 +543,7 @@ public class ShadowNfcAdapter {
     void disableReaderMode(Activity activity);
 
     @Direct
-    @ClassName("android.nfc.NfcAntennaInfo")
-    Object getNfcAntennaInfo();
+    NfcAntennaInfo getNfcAntennaInfo();
   }
 
   @ForType(Tag.class)

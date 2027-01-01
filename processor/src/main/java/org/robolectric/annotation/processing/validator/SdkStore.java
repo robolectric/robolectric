@@ -99,6 +99,12 @@ public class SdkStore {
     return matchingSdks;
   }
 
+  /** Returns whether any of the SDKs has the class with this binary name. */
+  boolean hasClass(String binaryName) {
+    loadSdksOnce();
+    return sdks.stream().anyMatch(sdk -> sdk.getClassInfo(binaryName) != null);
+  }
+
   List<Sdk> sdksMatching(Implementation implementation, int classMinSdk, int classMaxSdk) {
     loadSdksOnce();
     int minSdk = implementation == null ? DEFAULT_SDK : implementation.minSdk();

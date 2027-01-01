@@ -20,6 +20,7 @@ import android.content.Intent;
 import android.location.Criteria;
 import android.location.GnssAntennaInfo;
 import android.location.GnssCapabilities;
+import android.location.GnssMeasurementRequest;
 import android.location.GnssMeasurementsEvent;
 import android.location.GnssStatus;
 import android.location.GpsStatus;
@@ -461,8 +462,7 @@ public class ShadowLocationManager {
 
   @Implementation(minSdk = VERSION_CODES.S)
   @Nullable
-  protected @ClassName("android.location.provider.ProviderProperties") Object getProviderProperties(
-      String provider) {
+  protected android.location.provider.ProviderProperties getProviderProperties(String provider) {
     if (provider == null) {
       throw new IllegalArgumentException();
     }
@@ -534,11 +534,9 @@ public class ShadowLocationManager {
   @Filter(order = Order.AFTER, minSdk = VERSION_CODES.S)
   protected void addTestProvider(
       String provider,
-      @ClassName("android.location.provider.ProviderProperties") Object properties,
+      android.location.provider.ProviderProperties properties,
       Set<String> extraAttributionTags) {
-    addTestProviderInternal(
-        provider,
-        new ProviderProperties((android.location.provider.ProviderProperties) properties));
+    addTestProviderInternal(provider, new ProviderProperties(properties));
   }
 
   private void addTestProviderInternal(String name, ProviderProperties properties) {
@@ -1349,9 +1347,7 @@ public class ShadowLocationManager {
   @Implementation(minSdk = VERSION_CODES.S, methodName = "registerGnssMeasurementsCallback")
   @RequiresApi(api = VERSION_CODES.S)
   protected boolean registerGnssMeasurementsCallbackFromS(
-      @ClassName("android.location.GnssMeasurementRequest") Object request,
-      Executor executor,
-      GnssMeasurementsEvent.Callback callback) {
+      GnssMeasurementRequest request, Executor executor, GnssMeasurementsEvent.Callback callback) {
     return registerGnssMeasurementsCallback(executor, callback);
   }
 
@@ -1412,19 +1408,17 @@ public class ShadowLocationManager {
 
   @Implementation(minSdk = VERSION_CODES.R)
   protected boolean registerAntennaInfoListener(
-      Executor executor, @ClassName("android.location.GnssAntennaInfo$Listener") Object listener) {
+      Executor executor, GnssAntennaInfo.Listener listener) {
     synchronized (gnssAntennaInfoTransports) {
       Iterables.removeIf(
           gnssAntennaInfoTransports, transport -> transport.getListener() == listener);
-      gnssAntennaInfoTransports.add(
-          new GnssAntennaInfoListenerTransport(executor, (GnssAntennaInfo.Listener) listener));
+      gnssAntennaInfoTransports.add(new GnssAntennaInfoListenerTransport(executor, listener));
     }
     return true;
   }
 
   @Implementation(minSdk = VERSION_CODES.R)
-  protected void unregisterAntennaInfoListener(
-      @ClassName("android.location.GnssAntennaInfo$Listener") Object listener) {
+  protected void unregisterAntennaInfoListener(GnssAntennaInfo.Listener listener) {
     synchronized (gnssAntennaInfoTransports) {
       Iterables.removeIf(
           gnssAntennaInfoTransports, transport -> transport.getListener() == listener);

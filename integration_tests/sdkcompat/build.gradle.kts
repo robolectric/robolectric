@@ -8,8 +8,7 @@ plugins {
 }
 
 android {
-  //noinspection GradleDependency keep compileSdk to 30 for compatibility testing purpose
-  compileSdk = 30
+  compileSdk = libs.versions.min.compile.sdk.get().toInt()
   namespace = "org.robolectric.integrationtests.sdkcompat"
 
   defaultConfig { minSdk = 24 }

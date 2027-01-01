@@ -16,6 +16,7 @@ import android.net.DhcpInfo;
 import android.net.NetworkInfo;
 import android.net.wifi.BlockingOption;
 import android.net.wifi.ScanResult;
+import android.net.wifi.SoftApConfiguration;
 import android.net.wifi.WifiAvailableChannel;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
@@ -98,7 +99,7 @@ public class ShadowWifiManager {
   @RealObject WifiManager wifiManager;
   private WifiConfiguration apConfig;
   // Actual type: SoftApConfiguration (SDK 30+)
-  private Object softApConfig;
+  private SoftApConfiguration softApConfig;
   private final Object pnoRequestLock = new Object();
   private PnoScanRequest outstandingPnoScanRequest = null;
   private ImmutableList<WifiNetworkSuggestion> lastAddedSuggestions = ImmutableList.of();
@@ -735,14 +736,13 @@ public class ShadowWifiManager {
   }
 
   @Implementation(minSdk = R)
-  protected boolean setSoftApConfiguration(
-      @ClassName("android.net.wifi.SoftApConfiguration") Object softApConfig) {
+  protected boolean setSoftApConfiguration(SoftApConfiguration softApConfig) {
     this.softApConfig = softApConfig;
     return true;
   }
 
   @Implementation(minSdk = R)
-  protected @ClassName("android.net.wifi.SoftApConfiguration") Object getSoftApConfiguration() {
+  protected SoftApConfiguration getSoftApConfiguration() {
     return softApConfig;
   }
 
