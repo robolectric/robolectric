@@ -16,8 +16,8 @@ public class DefaultPackageManagerIntentComparatorTest {
     final IntentComparator intentComparator = new IntentComparator();
 
     assertThat(intentComparator.compare(null, null)).isEqualTo(0);
-    assertThat(intentComparator.compare(new Intent(), null)).isEqualTo(1);
-    assertThat(intentComparator.compare(null, new Intent())).isEqualTo(-1);
+    assertThat(intentComparator.compare(new Intent(), null)).isGreaterThan(0);
+    assertThat(intentComparator.compare(null, new Intent())).isLessThan(0);
 
     Intent intent1 = new Intent();
     Intent intent2 = new Intent();
@@ -31,6 +31,6 @@ public class DefaultPackageManagerIntentComparatorTest {
 
     Intent intent1 = new Intent("actionString0");
     Intent intent2 = new Intent("actionString1");
-    assertThat(intentComparator.compare(intent1, intent2)).isEqualTo(-1);
+    assertThat(intentComparator.compare(intent1, intent2)).isLessThan(0);
   }
 }
