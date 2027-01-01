@@ -12,5 +12,6 @@ public class ShadowClassNamePublicMethod {
     return null;
   }
 
+  @Implementation(maxSdk = 1) // The SDK in the test doesn't have this method.
   public void methodWithParameter(@ClassName("com.example.objects.Dummy") Object param) {}
 }

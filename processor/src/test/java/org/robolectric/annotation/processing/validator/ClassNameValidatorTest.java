@@ -88,4 +88,33 @@ public class ClassNameValidatorTest {
         .that(testClass)
         .compilesWithoutError();
   }
+
+  @Test
+  public void classNameOnHelperParam_shouldNotCompile() {
+    final String testClass =
+        "org.robolectric.annotation.processing.shadows.ShadowClassNameHelperParameter";
+    assertAbout(singleClass(props, Utils.getClassRootDir(Dummy.class), sdkInfo))
+        .that(testClass)
+        .failsToCompile()
+        .withErrorContaining("@ClassName has no effect without @Implementation or @Filter");
+  }
+
+  @Test
+  public void classNameOnHelperReturnType_shouldNotCompile() {
+    final String testClass =
+        "org.robolectric.annotation.processing.shadows.ShadowClassNameHelperReturnType";
+    assertAbout(singleClass(props, Utils.getClassRootDir(Dummy.class), sdkInfo))
+        .that(testClass)
+        .failsToCompile()
+        .withErrorContaining("@ClassName has no effect without @Implementation or @Filter");
+  }
+
+  @Test
+  public void classNameInNestedClass_shouldCompile() {
+    final String testClass =
+        "org.robolectric.annotation.processing.shadows.ShadowClassNameNestedClass";
+    assertAbout(singleClass(props, Utils.getClassRootDir(Dummy.class), sdkInfo))
+        .that(testClass)
+        .compilesWithoutError();
+  }
 }

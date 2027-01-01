@@ -292,7 +292,7 @@ public class ShadowWallpaperManager {
    *     null} if no wallpaper description was set.
    */
   @Nullable
-  public @ClassName("android.app.wallpaper.WallpaperDescription") Object getDescription(int which) {
+  public /* WallpaperDescription */ Object getDescription(int which) {
     if (which == WallpaperManager.FLAG_LOCK) {
       return lockScreenDescription;
     } else if (which == WallpaperManager.FLAG_SYSTEM) {
@@ -309,8 +309,7 @@ public class ShadowWallpaperManager {
    *     null} if no wallpaper description was set.
    */
   @Nullable
-  public @ClassName("android.app.wallpaper.WallpaperDescription") Object getWallpaperDescription(
-      int which) {
+  public /* WallpaperDescription */ Object getWallpaperDescription(int which) {
     if (which == WallpaperManager.FLAG_LOCK) {
       return lockScreenDescription;
     } else if (which == WallpaperManager.FLAG_SYSTEM) {
