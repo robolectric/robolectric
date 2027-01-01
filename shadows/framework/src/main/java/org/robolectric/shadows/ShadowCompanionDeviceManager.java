@@ -305,8 +305,16 @@ public class ShadowCompanionDeviceManager {
 
   @Implementation(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
   protected void enableSystemDataSyncForTypes(int associationId, int flags) {
+    checkAssociationOwnership(getAssociationOrThrow(associationId));
     systemDataSyncFlags.put(
         associationId, systemDataSyncFlags.getOrDefault(associationId, 0) | flags);
+  }
+
+  @Implementation(minSdk = VERSION_CODES.UPSIDE_DOWN_CAKE)
+  protected void disableSystemDataSyncForTypes(int associationId, int flags) {
+    checkAssociationOwnership(getAssociationOrThrow(associationId));
+    systemDataSyncFlags.put(
+        associationId, systemDataSyncFlags.getOrDefault(associationId, 0) & ~flags);
   }
 
   /**
@@ -401,9 +409,10 @@ public class ShadowCompanionDeviceManager {
   }
 
   /**
-   * Returns the system data sync flags passed to {@code
-   * CompanionDeviceManager#enableSystemDataSyncForTypes(int, int)} for the given association, or 0
-   * if no such association exists.
+   * Returns the system data sync flags configured via {@code
+   * CompanionDeviceManager#enableSystemDataSyncForTypes(int, int)} and {@code
+   * CompanionDeviceManager#disableSystemDataSyncForTypes(int, int)} for the given association, or 0
+   * if none are set.
    */
   public int getSystemDataSyncFlags(int associationId) {
     return systemDataSyncFlags.getOrDefault(associationId, 0);
@@ -640,6 +649,26 @@ public class ShadowCompanionDeviceManager {
         == PERMISSION_GRANTED;
   }
 
+  private RoboAssociationInfo getAssociationOrThrow(int associationId) {
+    return associations.stream()
+        .filter(info -> associationId == info.id())
+        .findFirst()
+        .orElseThrow(() ->
+            new IllegalArgumentException(
+                "Association with id " + associationId + " does not exist."));
+  }
+
+  private static void checkAssociationOwnership(RoboAssociationInfo association) {
+    String callingPackage = RuntimeEnvironment.getApplication().getPackageName();
+    if (association.packageName() != null && !association.packageName().equals(callingPackage)) {
+      throw new SecurityException(
+          "Association with id "
+              + association.id()
+              + " does not belong to package "
+              + callingPackage);
+    }
+  }
+
   @Implementation(minSdk = CINNAMON_BUN)
   protected List<AssociationInfo> getTrustedAssociations() {
     return getAssociationInfos();
@@ -647,6 +676,11 @@ public class ShadowCompanionDeviceManager {
 
   @Implementation(minSdk = CINNAMON_BUN)
   protected boolean isSystemDataTransportAttached(int associationId) {
+    RoboAssociationInfo association = getAssociationOrThrow(associationId);
+    if (!(association.isTrusted()
+        && checkPermission("android.permission.ACCESS_COMPANION_MESSAGE_PCC"))) {
+      checkAssociationOwnership(association);
+    }
     return getAttachedInputStream(associationId) != null
         && getAttachedOutputStream(associationId) != null;
   }
@@ -682,6 +716,7 @@ public class ShadowCompanionDeviceManager {
   @Implementation(minSdk = CINNAMON_BUN)
   protected void notifyActionResult(
       int associationId, @ClassName("android.companion.ActionResult") Object result) {
+    checkAssociationOwnership(getAssociationOrThrow(associationId));
     notifiedActionResults.add(NotifiedActionResult.create(associationId, result));
     requestedActions.stream()
         .filter(request -> request.isInterested(associationId, result))
