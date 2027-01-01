@@ -13,6 +13,7 @@ import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
+import org.robolectric.util.reflector.testing.ClassWithInaccessibleParamType;
 
 @RunWith(JUnit4.class)
 public class ReflectorTest {
@@ -36,6 +37,21 @@ public class ReflectorTest {
   @Test
   public void reflector_shouldHonorWithTypeAnnotationForParams() {
     assertThat(reflector.anotherMethod("a", "b")).isEqualTo("a-b-c (anotherMethod)");
+  }
+
+  @Test
+  public void reflector_withTypeShouldSupportInaccessibleTypes() {
+    ClassWithInaccessibleParamTypeReflector staticReflector =
+        reflector(ClassWithInaccessibleParamTypeReflector.class);
+    Object param = ClassWithInaccessibleParamType.newParam("a");
+
+    ClassWithInaccessibleParamType instance = staticReflector.newInstance(param);
+
+    assertThat(instance.getName()).isEqualTo("a");
+    assertThat(
+            reflector(ClassWithInaccessibleParamTypeReflector.class, instance)
+                .concat(ClassWithInaccessibleParamType.newParam("b")))
+        .isEqualTo("ab");
   }
 
   @Test
@@ -218,6 +234,17 @@ public class ReflectorTest {
     long returnLong();
 
     void throwException(Throwable t);
+  }
+
+  @ForType(ClassWithInaccessibleParamType.class)
+  interface ClassWithInaccessibleParamTypeReflector {
+    String PARAM_TYPE =
+        "org.robolectric.util.reflector.testing.ClassWithInaccessibleParamType$Param";
+
+    @Constructor
+    ClassWithInaccessibleParamType newInstance(@WithType(PARAM_TYPE) Object param);
+
+    String concat(@WithType(PARAM_TYPE) Object param);
   }
 
   @SuppressWarnings("unused")

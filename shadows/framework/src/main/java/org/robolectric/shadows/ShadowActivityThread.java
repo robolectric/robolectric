@@ -4,7 +4,6 @@ import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.R;
 import static android.os.Build.VERSION_CODES.S;
-import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
@@ -42,6 +41,7 @@ import org.robolectric.util.reflector.Constructor;
 import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Reflector;
 import org.robolectric.util.reflector.Static;
+import org.robolectric.util.reflector.WithType;
 
 /** Shadow for {@link ActivityThread}. */
 @Implements(value = ActivityThread.class, isInAndroidSdk = false)
@@ -237,20 +237,12 @@ public class ShadowActivityThread {
     if (RuntimeEnvironment.getApiLevel() >= S) {
       // Setting compat configuration was refactored in android S
       // use reflection to create package private classes
-      Class<?> activityThreadInternalClass =
-          ReflectionHelpers.loadClass(
-              getClass().getClassLoader(), "android.app.ActivityThreadInternal");
-      Class<?> configurationControllerClass =
-          ReflectionHelpers.loadClass(
-              getClass().getClassLoader(), "android.app.ConfigurationController");
       Object configController =
-          ReflectionHelpers.callConstructor(
-              configurationControllerClass, from(activityThreadInternalClass, realActivityThread));
-      ReflectionHelpers.callInstanceMethod(
-          configController,
-          "setCompatConfiguration",
-          from(Configuration.class, androidConfiguration));
-      ReflectionHelpers.setField(realActivityThread, "mConfigurationController", configController);
+          reflector(ConfigurationControllerReflector.class).newInstance(realActivityThread);
+      reflector(ConfigurationControllerReflector.class, configController)
+          .setCompatConfiguration(androidConfiguration);
+      reflector(ActivityThreadReflector.class, realActivityThread)
+          .setConfigurationController(configController);
     } else {
       reflector(ActivityThreadReflector.class, realActivityThread)
           .setCompatConfiguration(androidConfiguration);
@@ -295,6 +287,16 @@ public class ShadowActivityThread {
     @Static
     @Accessor("sMainThreadHandler")
     void setMainThreadHandler(Handler handler);
+  }
+
+  /** Accessor interface for {@code android.app.ConfigurationController}'s internals. */
+  @ForType(className = "android.app.ConfigurationController")
+  interface ConfigurationControllerReflector {
+    @Constructor
+    Object newInstance(
+        @WithType("android.app.ActivityThreadInternal") Object activityThreadInternal);
+
+    void setCompatConfiguration(Configuration configuration);
   }
 
   /** Accessor interface for {@link ActivityThread.AppBindData}'s internals. */

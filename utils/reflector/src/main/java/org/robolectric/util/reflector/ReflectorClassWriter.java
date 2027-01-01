@@ -46,6 +46,8 @@ class ReflectorClassWriter extends ClassWriter {
   private static final Type REFLECTIVE_OPERATION_EXCEPTION_TYPE =
       Type.getType(ReflectiveOperationException.class);
 
+  private static final org.objectweb.asm.commons.Method CLASS_FOR_NAME =
+      findMethod(Class.class, "forName", new Class<?>[] {String.class});
   private static final org.objectweb.asm.commons.Method CLASS$GET_DECLARED_FIELD =
       findMethod(Class.class, "getDeclaredField", new Class<?>[] {String.class});
   private static final org.objectweb.asm.commons.Method CLASS$GET_DECLARED_METHOD =
@@ -272,7 +274,7 @@ class ReflectorClassWriter extends ClassWriter {
   private class ConstructorMethodWriter extends BaseAdapter {
 
     private final String constructorRefName;
-    private final Type[] targetParamTypes;
+    private final Class<?>[] targetParamTypes;
 
     private ConstructorMethodWriter(Method method) {
       super(method);
@@ -373,13 +375,13 @@ class ReflectorClassWriter extends ClassWriter {
       // pseudocode:
       //   targetClass.getDeclaredConstructor(paramTypes);
       push(targetType);
-      Type[] paramTypes = targetParamTypes;
+      Class<?>[] paramTypes = targetParamTypes;
       push(paramTypes.length);
       newArray(CLASS_TYPE);
       for (int i = 0; i < paramTypes.length; i++) {
         dup();
         push(i);
-        push(paramTypes[i]);
+        pushParamType(paramTypes[i]);
         arrayStore(CLASS_TYPE);
       }
       invokeVirtual(CLASS_TYPE, CLASS$GET_DECLARED_CONSTRUCTOR);
@@ -401,7 +403,7 @@ class ReflectorClassWriter extends ClassWriter {
   private class ReflectorMethodWriter extends BaseAdapter {
 
     private final String methodRefName;
-    private final Type[] targetParamTypes;
+    private final Class<?>[] targetParamTypes;
 
     private ReflectorMethodWriter(Method method) {
       super(method);
@@ -504,13 +506,13 @@ class ReflectorClassWriter extends ClassWriter {
       //   targetClass.getDeclaredMethod(name, paramTypes);
       push(targetType);
       push(getMethodName());
-      Type[] paramTypes = targetParamTypes;
+      Class<?>[] paramTypes = targetParamTypes;
       push(paramTypes.length);
       newArray(CLASS_TYPE);
       for (int i = 0; i < paramTypes.length; i++) {
         dup();
         push(i);
-        push(paramTypes[i]);
+        pushParamType(paramTypes[i]);
         arrayStore(CLASS_TYPE);
       }
       invokeVirtual(CLASS_TYPE, CLASS$GET_DECLARED_METHOD);
@@ -625,19 +627,31 @@ class ReflectorClassWriter extends ClassWriter {
       visitInsn(Opcodes.ACONST_NULL);
     }
 
-    protected Type[] resolveParamTypes(Method iMethod) {
+    Class<?>[] resolveParamTypes(Method iMethod) {
       Class<?>[] iParamTypes = iMethod.getParameterTypes();
       Annotation[][] paramAnnotations = iMethod.getParameterAnnotations();
 
-      Type[] targetParamTypes = new Type[iParamTypes.length];
+      Class<?>[] targetParamTypes = new Class<?>[iParamTypes.length];
       for (int i = 0; i < iParamTypes.length; i++) {
         Class<?> paramType = findWithType(paramAnnotations[i]);
         if (paramType == null) {
           paramType = iParamTypes[i];
         }
-        targetParamTypes[i] = Type.getType(paramType);
+        targetParamTypes[i] = paramType;
       }
       return targetParamTypes;
+    }
+
+    /** Pushes the class of a parameter of the target method onto the stack. */
+    void pushParamType(Class<?> paramType) {
+      if (Modifier.isPublic(paramType.getModifiers())) {
+        push(Type.getType(paramType));
+      } else {
+        // A class constant throws IllegalAccessError if the reflector class can't access the type.
+        // Looking the type up by name isn't subject to access checks.
+        push(paramType.getName());
+        invokeStatic(CLASS_TYPE, CLASS_FOR_NAME);
+      }
     }
 
     @Nullable
