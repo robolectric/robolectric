@@ -18,7 +18,7 @@ public final class StorageVolumeBuilder {
   private final File path;
   private File internalPath;
   private final String description;
-  private boolean primary = true;
+  private boolean primary = false;
   private boolean removable = false;
   private boolean emulated = false;
   private long mtpReserveSize = 00L;
@@ -27,7 +27,7 @@ public final class StorageVolumeBuilder {
   private long maxFileSize = 100L;
   private final UserHandle owner;
   private String fsUuid = UUID.randomUUID().toString();
-  private final UUID uuid = UUID.randomUUID();
+  private UUID uuid = UUID.randomUUID();
   private final String state;
 
   public StorageVolumeBuilder(
@@ -45,6 +45,10 @@ public final class StorageVolumeBuilder {
     return this;
   }
 
+  /**
+   * Sets whether the volume is the primary one. False by default, for a secondary volume, such as
+   * an SD card or a USB drive.
+   */
   public StorageVolumeBuilder setIsPrimary(boolean isPrimary) {
     this.primary = isPrimary;
     return this;
@@ -82,6 +86,16 @@ public final class StorageVolumeBuilder {
 
   public StorageVolumeBuilder setFsUuid(String fsUuid) {
     this.fsUuid = fsUuid;
+    return this;
+  }
+
+  /**
+   * Sets the storage UUID returned by {@code StorageVolume#getStorageUuid()} on S and later. A
+   * random UUID by default; a device's primary emulated volume has {@code
+   * StorageManager.UUID_DEFAULT}.
+   */
+  public StorageVolumeBuilder setStorageUuid(UUID uuid) {
+    this.uuid = uuid;
     return this;
   }
 
