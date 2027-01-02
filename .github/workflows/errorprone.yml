@@ -41,6 +41,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Run Error Prone
         run: ./gradlew assemble testClasses compileDebugUnitTestJavaWithJavac --stacktrace

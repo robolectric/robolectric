@@ -50,6 +50,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Build
         env:
@@ -90,6 +91,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Run unit tests
         env:
@@ -134,6 +136,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       # The junit-platform engine is built against JUnit 6 but supports JUnit 5 from 5.14.
       - name: Run junit-platform tests on JUnit 5
@@ -184,6 +187,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Enable KVM group perms
         run: |
@@ -237,6 +241,7 @@ jobs:
           gradle-home-cache-excludes: |
             caches/modules-2/files-2.1/org.robolectric/android-all
             caches/modules-2/files-2.1/org.robolectric/android-all-instrumented
+            caches/robolectric
 
       - name: Publish
         run: ./gradlew publish --stacktrace
