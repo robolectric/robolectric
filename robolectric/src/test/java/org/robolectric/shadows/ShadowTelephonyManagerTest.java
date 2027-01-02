@@ -2,6 +2,7 @@ package org.robolectric.shadows;
 
 import static android.content.Context.TELEPHONY_SERVICE;
 import static android.os.Build.VERSION_CODES.BASE;
+import static android.os.Build.VERSION_CODES.N;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.Build.VERSION_CODES.P;
 import static android.os.Build.VERSION_CODES.Q;
@@ -847,6 +848,21 @@ public class ShadowTelephonyManagerTest {
         .setTelephonyManagerForSubscriptionId(subscriptionId, mockTelephonyManager);
 
     assertEquals(mockTelephonyManager, telephonyManager.createForSubscriptionId(subscriptionId));
+  }
+
+  @Test
+  @Config(minSdk = N)
+  public void createForSubscriptionId_withoutOneSet_returnsANewManager() {
+    TelephonyManager telephonyManagerForSub = telephonyManager.createForSubscriptionId(42);
+
+    assertThat(telephonyManagerForSub).isNotNull();
+    assertThat(telephonyManagerForSub).isNotSameInstanceAs(telephonyManager);
+  }
+
+  @Test
+  @Config(minSdk = R)
+  public void createForSubscriptionId_withoutOneSet_returnsAManagerForThatSubscription() {
+    assertThat(telephonyManager.createForSubscriptionId(42).getSubscriptionId()).isEqualTo(42);
   }
 
   @Test
