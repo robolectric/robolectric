@@ -16,11 +16,7 @@ import org.robolectric.util.reflector.ForType;
 import org.robolectric.util.reflector.Static;
 
 /** Shadow for new SurfaceSyncGroup introduced in android U. */
-@Implements(
-    value = SurfaceSyncGroup.class,
-    minSdk = UPSIDE_DOWN_CAKE,
-    // TODO: remove when minimum supported compileSdk is >= 34
-    isInAndroidSdk = false)
+@Implements(value = SurfaceSyncGroup.class, minSdk = UPSIDE_DOWN_CAKE)
 public class ShadowSurfaceSyncGroup {
 
   @Resetter

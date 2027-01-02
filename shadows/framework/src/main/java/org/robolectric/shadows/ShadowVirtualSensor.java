@@ -10,11 +10,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
 /** Shadow for VirtualSensor. */
-@Implements(
-    value = VirtualSensor.class,
-    minSdk = UPSIDE_DOWN_CAKE,
-    // TODO: remove when minimum supported compileSdk is >= 34
-    isInAndroidSdk = false)
+@Implements(value = VirtualSensor.class, minSdk = UPSIDE_DOWN_CAKE, isInAndroidSdk = false)
 public class ShadowVirtualSensor {
 
   private int deviceId = 0;
