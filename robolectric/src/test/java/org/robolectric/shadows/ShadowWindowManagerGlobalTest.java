@@ -13,22 +13,34 @@ import static org.robolectric.shadows.SystemUi.GESTURAL_NAVIGATION;
 import static org.robolectric.shadows.SystemUi.STANDARD_STATUS_BAR;
 import static org.robolectric.shadows.SystemUi.THREE_BUTTON_NAVIGATION;
 import static org.robolectric.shadows.SystemUi.systemUiForDefaultDisplay;
+import static org.robolectric.util.ReflectionHelpers.callInstanceMethod;
+import static org.robolectric.util.ReflectionHelpers.getField;
 
 import android.app.Activity;
 import android.content.ClipData;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.util.MergedConfiguration;
+import android.view.DisplayCutout;
+import android.view.IWindow;
+import android.view.InsetsSourceControl;
+import android.view.InsetsState;
 import android.view.MotionEvent;
+import android.view.SurfaceControl;
 import android.view.SurfaceControlViewHost;
 import android.view.View;
 import android.view.View.DragShadowBuilder;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowManagerGlobal;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.List;
 import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Rule;
@@ -43,6 +55,7 @@ import org.robolectric.annotation.GraphicsMode.Mode;
 import org.robolectric.junit.rules.SetSystemPropertyRule;
 import org.robolectric.shadows.SystemUi.NavigationBar;
 import org.robolectric.shadows.SystemUi.StatusBar;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 @RunWith(AndroidJUnit4.class)
 @GraphicsMode(Mode.LEGACY)
@@ -328,5 +341,71 @@ public class ShadowWindowManagerGlobalTest {
     host.setView(view, /* width= */ 100, /* height= */ 100);
     assertThat(host.getView()).isEqualTo(view);
     host.release();
+  }
+
+  @Test
+  @Config(sdk = S)
+  public void windowInsets_areDispatchedOnceWhenTheActivityIsShown() {
+    systemUiForDefaultDisplay().setStatusBarBehavior(STANDARD_STATUS_BAR);
+    List<Integer> statusBarHeights = new ArrayList<>();
+    try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class)) {
+      Activity activity = controller.create().get();
+      View view = new View(activity);
+      view.setOnApplyWindowInsetsListener((v, insets) -> {
+        statusBarHeights.add(insets.getInsets(WindowInsets.Type.statusBars()).top);
+        return insets;
+      });
+      activity.setContentView(view);
+      activity.getWindow().setDecorFitsSystemWindows(false);
+      controller.start().postCreate(null).resume().visible();
+    }
+
+    assertThat(statusBarHeights).containsExactly(24);
+  }
+
+  /** R removed the overscan insets, which were between the frame and the content insets. */
+  @Test
+  @Config(sdk = R)
+  public void relayout_fillsInTheInsets() {
+    systemUiForDefaultDisplay().setStatusBarBehavior(STANDARD_STATUS_BAR);
+    systemUiForDefaultDisplay().setNavigationBarBehavior(THREE_BUTTON_NAVIGATION);
+    Rect outContentInsets = new Rect();
+    Rect outVisibleInsets = new Rect();
+    Rect outStableInsets = new Rect();
+    Rect outBackdropFrame = new Rect();
+    try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class)) {
+      Activity activity = controller.setup().get();
+      IWindow window = getField(activity.getWindow().getDecorView().getViewRootImpl(), "mWindow");
+
+      callInstanceMethod(
+          WindowManagerGlobal.getWindowSession(),
+          "relayout",
+          ClassParameter.from(IWindow.class, window),
+          ClassParameter.from(int.class, /* seq */ 0),
+          ClassParameter.from(WindowManager.LayoutParams.class, null),
+          ClassParameter.from(int.class, /* requestedWidth */ 100),
+          ClassParameter.from(int.class, /* requestedHeight */ 100),
+          ClassParameter.from(int.class, View.VISIBLE),
+          ClassParameter.from(int.class, /* flags */ 0),
+          ClassParameter.from(long.class, /* frameNumber */ 0L),
+          ClassParameter.from(Rect.class, /* outFrame */ new Rect()),
+          ClassParameter.from(Rect.class, outContentInsets),
+          ClassParameter.from(Rect.class, outVisibleInsets),
+          ClassParameter.from(Rect.class, outStableInsets),
+          ClassParameter.from(Rect.class, outBackdropFrame),
+          ClassParameter.from(DisplayCutout.ParcelableWrapper.class, null),
+          ClassParameter.from(MergedConfiguration.class, new MergedConfiguration()),
+          ClassParameter.from(SurfaceControl.class, new SurfaceControl()),
+          ClassParameter.from(InsetsState.class, new InsetsState()),
+          ClassParameter.from(InsetsSourceControl[].class, new InsetsSourceControl[20]),
+          ClassParameter.from(Point.class, new Point()),
+          ClassParameter.from(SurfaceControl.class, new SurfaceControl()));
+    }
+
+    Rect systemBarInsets = new Rect(0, 24, 0, 48);
+    assertThat(outContentInsets).isEqualTo(systemBarInsets);
+    assertThat(outVisibleInsets).isEqualTo(systemBarInsets);
+    assertThat(outStableInsets).isEqualTo(systemBarInsets);
+    assertThat(outBackdropFrame).isEqualTo(new Rect());
   }
 }
