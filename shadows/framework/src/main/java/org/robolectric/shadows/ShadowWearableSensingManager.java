@@ -22,11 +22,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Resetter;
 
 /** Shadow for VirtualDeviceManager. */
-@Implements(
-    value = WearableSensingManager.class,
-    minSdk = UPSIDE_DOWN_CAKE,
-    // TODO: remove when minimum supported compileSdk is >= 34
-    isInAndroidSdk = false)
+@Implements(value = WearableSensingManager.class, minSdk = UPSIDE_DOWN_CAKE, isInAndroidSdk = false)
 public class ShadowWearableSensingManager {
 
   private static @StatusCode Integer provideDataStreamResult =

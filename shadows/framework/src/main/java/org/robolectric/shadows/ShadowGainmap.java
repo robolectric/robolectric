@@ -12,11 +12,7 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.res.android.NativeObjRegistry;
 
 /** Fake implementation for Gainmap class. */
-@Implements(
-    value = Gainmap.class,
-    minSdk = UPSIDE_DOWN_CAKE,
-    // TODO: remove when minimum supported compileSdk is >= 34
-    isInAndroidSdk = false)
+@Implements(value = Gainmap.class, minSdk = UPSIDE_DOWN_CAKE)
 public class ShadowGainmap {
 
   @RealObject Gainmap realGainmap;
