@@ -398,7 +398,12 @@ public class ShadowServiceManager {
     }
     if (RuntimeEnvironment.getApiLevel() >= UPSIDE_DOWN_CAKE) {
       addBinderService(binderServices, Context.VIRTUAL_DEVICE_SERVICE, IVirtualDeviceManager.class);
-      addBinderService(binderServices, Context.CREDENTIAL_SERVICE, ICredentialManager.class);
+      addBinderService(
+          binderServices,
+          Context.CREDENTIAL_SERVICE,
+          ICredentialManager.class,
+          BinderType.DELEGATING_PROXY,
+          new ShadowCredentialManager.ServiceDelegate());
       addBinderService(
           binderServices, Context.WEARABLE_SENSING_SERVICE, IWearableSensingManager.class);
       addBinderService(

@@ -30,6 +30,7 @@ dependencies {
   testImplementation(project(":robolectric"))
   testImplementation(libs.junit4)
   testImplementation(libs.androidx.core)
+  testImplementation(libs.androidx.credentials)
   testImplementation(libs.androidx.recyclerview)
   testImplementation(libs.material)
   testImplementation(libs.androidx.test.core)
