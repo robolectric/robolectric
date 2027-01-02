@@ -144,34 +144,39 @@ public class ShadowContextImpl {
   protected ContentResolver getContentResolver() {
     synchronized (contentResolverLock) {
       if (contentResolver == null) {
-        contentResolver =
-            new ContentResolver(realContextImpl) {
-              @Override
-              protected IContentProvider acquireProvider(Context c, String name) {
-                return null;
-              }
-
-              @Override
-              public boolean releaseProvider(IContentProvider icp) {
-                return false;
-              }
-
-              @Override
-              protected IContentProvider acquireUnstableProvider(Context c, String name) {
-                return null;
-              }
-
-              @Override
-              public boolean releaseUnstableProvider(IContentProvider icp) {
-                return false;
-              }
-
-              @Override
-              public void unstableProviderDied(IContentProvider icp) {}
-            };
+        contentResolver = new RobolectricContentResolver(realContextImpl);
       }
       return contentResolver;
     }
+  }
+
+  static final class RobolectricContentResolver extends ContentResolver {
+    RobolectricContentResolver(Context context) {
+      super(context);
+    }
+
+    @Override
+    protected IContentProvider acquireProvider(Context c, String name) {
+      return null;
+    }
+
+    @Override
+    public boolean releaseProvider(IContentProvider icp) {
+      return false;
+    }
+
+    @Override
+    protected IContentProvider acquireUnstableProvider(Context c, String name) {
+      return null;
+    }
+
+    @Override
+    public boolean releaseUnstableProvider(IContentProvider icp) {
+      return false;
+    }
+
+    @Override
+    public void unstableProviderDied(IContentProvider icp) {}
   }
 
   @Implementation

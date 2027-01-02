@@ -30,6 +30,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.RemoteException;
 import com.google.common.base.Splitter;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -53,6 +54,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.annotation.Resetter;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowContextImpl.RobolectricContentResolver;
 import org.robolectric.util.NamedStream;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
@@ -199,6 +201,9 @@ public class ShadowContentResolver {
 
   @Implementation
   protected InputStream openInputStream(final Uri uri) throws FileNotFoundException {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).openInputStream(uri);
+    }
     Supplier<InputStream> supplier = inputStreamMap.get(uri);
     if (supplier != null) {
       InputStream inputStream = supplier.get();
@@ -217,6 +222,9 @@ public class ShadowContentResolver {
 
   @Implementation
   protected OutputStream openOutputStream(final Uri uri) throws FileNotFoundException {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).openOutputStream(uri);
+    }
 
     boolean swallowException =
         Boolean.parseBoolean(
@@ -243,6 +251,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected OutputStream openOutputStream(Uri uri, String mode) throws FileNotFoundException {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .openOutputStream(uri, mode);
+    }
     Supplier<OutputStream> supplier = outputStreamMap.get(uri);
     if (supplier != null) {
       OutputStream outputStream = supplier.get();
@@ -267,6 +279,9 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected Uri insert(Uri url, ContentValues values) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).insert(url, values);
+    }
     ContentProvider provider = getProvider(url, getContext());
     ContentValues valuesCopy = (values == null) ? null : new ContentValues(values);
     InsertStatement insertStatement = new InsertStatement(url, provider, valuesCopy);
@@ -284,6 +299,10 @@ public class ShadowContentResolver {
     return reflector(ContentResolverReflector.class, realContentResolver).getContext();
   }
 
+  private boolean isRobolectricContentResolver() {
+    return realContentResolver instanceof RobolectricContentResolver;
+  }
+
   /**
    * If a {@link ContentProvider} is registered for the given {@link Uri}, its {@link
    * ContentProvider#update(Uri, ContentValues, String, String[])} method will be invoked.
@@ -296,6 +315,10 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int update(Uri uri, ContentValues values, String where, String[] selectionArgs) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .update(uri, values, where, selectionArgs);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     ContentValues valuesCopy = (values == null) ? null : new ContentValues(values);
     UpdateStatement updateStatement =
@@ -311,8 +334,12 @@ public class ShadowContentResolver {
   }
 
   @Implementation(minSdk = O)
-  protected final Cursor query(
+  protected Cursor query(
       Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .query(uri, projection, queryArgs, cancellationSignal);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
       return provider.query(uri, projection, queryArgs, cancellationSignal);
@@ -324,6 +351,10 @@ public class ShadowContentResolver {
   @Implementation
   protected Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .query(uri, projection, selection, selectionArgs, sortOrder);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
       return provider.query(uri, projection, selection, selectionArgs, sortOrder);
@@ -340,6 +371,10 @@ public class ShadowContentResolver {
       String[] selectionArgs,
       String sortOrder,
       CancellationSignal cancellationSignal) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .query(uri, projection, selection, selectionArgs, sortOrder, cancellationSignal);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
       return provider.query(
@@ -351,6 +386,9 @@ public class ShadowContentResolver {
 
   @Implementation
   protected String getType(Uri uri) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).getType(uri);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
       return provider.getType(uri);
@@ -361,6 +399,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected Bundle call(Uri uri, String method, String arg, Bundle extras) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .call(uri, method, arg, extras);
+    }
     ContentProvider cp = getProvider(uri, getContext());
     if (cp != null) {
       return cp.call(method, arg, extras);
@@ -371,6 +413,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireContentProviderClient(String name) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireContentProviderClient(name);
+    }
     ContentProvider provider = getProvider(name, getContext());
     if (provider == null) {
       return null;
@@ -380,6 +426,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireContentProviderClient(Uri uri) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireContentProviderClient(uri);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider == null) {
       return null;
@@ -389,6 +439,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireUnstableContentProviderClient(String name) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireUnstableContentProviderClient(name);
+    }
     ContentProvider provider = getProvider(name, getContext());
     if (provider == null) {
       return null;
@@ -398,6 +452,10 @@ public class ShadowContentResolver {
 
   @Implementation
   protected ContentProviderClient acquireUnstableContentProviderClient(Uri uri) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireUnstableContentProviderClient(uri);
+    }
     ContentProvider provider = getProvider(uri, getContext());
     if (provider == null) {
       return null;
@@ -419,16 +477,26 @@ public class ShadowContentResolver {
 
   @Implementation
   protected IContentProvider acquireProvider(String name) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).acquireProvider(name);
+    }
     return acquireUnstableProvider(name);
   }
 
   @Implementation
   protected IContentProvider acquireProvider(Uri uri) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).acquireProvider(uri);
+    }
     return acquireUnstableProvider(uri);
   }
 
   @Implementation
   protected IContentProvider acquireUnstableProvider(String name) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireUnstableProvider(name);
+    }
     ContentProvider cp = getProvider(name, getContext());
     if (cp != null) {
       return cp.getIContentProvider();
@@ -437,7 +505,11 @@ public class ShadowContentResolver {
   }
 
   @Implementation
-  protected final IContentProvider acquireUnstableProvider(Uri uri) {
+  protected IContentProvider acquireUnstableProvider(Uri uri) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .acquireUnstableProvider(uri);
+    }
     ContentProvider cp = getProvider(uri, getContext());
     if (cp != null) {
       return cp.getIContentProvider();
@@ -457,6 +529,10 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int delete(Uri url, String where, String[] selectionArgs) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .delete(url, where, selectionArgs);
+    }
     ContentProvider provider = getProvider(url, getContext());
 
     DeleteStatement deleteStatement = new DeleteStatement(url, provider, where, selectionArgs);
@@ -482,6 +558,9 @@ public class ShadowContentResolver {
    */
   @Implementation
   protected int bulkInsert(Uri url, ContentValues[] values) {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver).bulkInsert(url, values);
+    }
     ContentProvider provider = getProvider(url, getContext());
 
     InsertStatement insertStatement = new InsertStatement(url, provider, values);
@@ -533,7 +612,11 @@ public class ShadowContentResolver {
   @Implementation
   protected @Nonnull ContentProviderResult[] applyBatch(
       String authority, ArrayList<ContentProviderOperation> operations)
-      throws OperationApplicationException {
+      throws RemoteException, OperationApplicationException {
+    if (!isRobolectricContentResolver()) {
+      return reflector(ContentResolverReflector.class, realContentResolver)
+          .applyBatch(authority, operations);
+    }
     ContentProvider provider = getProvider(authority, getContext());
     if (provider != null) {
       return provider.applyBatch(operations);
@@ -1181,6 +1264,73 @@ public class ShadowContentResolver {
     InputStream openInputStream(Uri uri) throws FileNotFoundException;
 
     @Direct
+    OutputStream openOutputStream(Uri uri) throws FileNotFoundException;
+
+    @Direct
     OutputStream openOutputStream(Uri uri, String mode) throws FileNotFoundException;
+
+    @Direct
+    Uri insert(Uri url, ContentValues values);
+
+    @Direct
+    int update(Uri uri, ContentValues values, String where, String[] selectionArgs);
+
+    @Direct
+    Cursor query(
+        Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal);
+
+    @Direct
+    Cursor query(
+        Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder);
+
+    @Direct
+    Cursor query(
+        Uri uri,
+        String[] projection,
+        String selection,
+        String[] selectionArgs,
+        String sortOrder,
+        CancellationSignal cancellationSignal);
+
+    @Direct
+    String getType(Uri uri);
+
+    @Direct
+    Bundle call(Uri uri, String method, String arg, Bundle extras);
+
+    @Direct
+    ContentProviderClient acquireContentProviderClient(String name);
+
+    @Direct
+    ContentProviderClient acquireContentProviderClient(Uri uri);
+
+    @Direct
+    ContentProviderClient acquireUnstableContentProviderClient(String name);
+
+    @Direct
+    ContentProviderClient acquireUnstableContentProviderClient(Uri uri);
+
+    @Direct
+    IContentProvider acquireProvider(String name);
+
+    @Direct
+    IContentProvider acquireProvider(Uri uri);
+
+    @Direct
+    IContentProvider acquireUnstableProvider(String name);
+
+    @Direct
+    IContentProvider acquireUnstableProvider(Uri uri);
+
+    @Direct
+    int delete(Uri url, String where, String[] selectionArgs);
+
+    @Direct
+    int bulkInsert(Uri url, ContentValues[] values);
+
+    @Direct
+    ContentProviderResult[] applyBatch(
+        String authority, ArrayList<ContentProviderOperation> operations)
+        throws RemoteException, OperationApplicationException;
   }
 }
