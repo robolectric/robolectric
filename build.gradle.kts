@@ -119,10 +119,16 @@ gradle.projectsEvaluated {
           "https://docs.oracle.com/en/java/javase/11/docs/api/",
           "https://developer.android.com/reference/",
         )
-        // Set Javadoc source to JDK 8 to avoid unnamed module problem
-        // when running 'aggregateJavadocs' with OpenJDK 13+, although
-        // the source/target version has changed to JDK11.
-        source("8")
+        // Javadoc parses the sources of all modules together in 'aggregateJavadocs', so this must
+        // be at least the newest Java version any module uses (junit-platform uses 17).
+        source("17")
+        // The 'errorprone' module uses javac internals.
+        addMultilineStringsOption("-add-exports").value =
+          listOf(
+            "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+            "jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
+            "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+          )
         header = headerHtml
         footer = headerHtml
       }
