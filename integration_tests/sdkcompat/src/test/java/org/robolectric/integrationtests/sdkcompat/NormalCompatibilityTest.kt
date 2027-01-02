@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Context.VIBRATOR_SERVICE
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.DnsResolver
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,7 @@ import android.os.Vibrator
 import android.speech.SpeechRecognizer
 import android.view.PixelCopy
 import com.google.common.truth.Truth.assertThat
+import java.net.InetAddress
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric.buildActivity
@@ -22,6 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.integrationtests.sdkcompat.MainActivity.CreationSource
 import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowDisplay
+import org.robolectric.shadows.ShadowDnsResolver
 import org.robolectric.testapp.TestActivity
 
 @RunWith(RobolectricTestRunner::class)
@@ -72,6 +75,32 @@ class NormalCompatibilityTest {
   fun `Initialize NsdManager succeed`() {
     val nsdManager = application.getSystemService(Context.NSD_SERVICE)
     assertThat(nsdManager).isNotNull()
+  }
+
+  @Test
+  fun `DnsResolver query succeeds`() {
+    val address = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+    ShadowDnsResolver.setAnswer("example.com", listOf(address))
+    val answers = mutableListOf<InetAddress>()
+
+    DnsResolver.getInstance()
+      .query(
+        null,
+        "example.com",
+        DnsResolver.FLAG_EMPTY,
+        { it.run() },
+        null,
+        object : DnsResolver.Callback<List<InetAddress>> {
+          override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
+            answers.addAll(answer)
+          }
+
+          override fun onError(error: DnsResolver.DnsException) = throw error
+        },
+      )
+    Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    assertThat(answers).containsExactly(address)
   }
 
   @Test
