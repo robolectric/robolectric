@@ -326,6 +326,14 @@ public class ShadowContentResolver {
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
+      if (RuntimeEnvironment.getApiLevel() >= O) {
+        // As the framework does; a DocumentsProvider answers no other form.
+        return provider.query(
+            uri,
+            projection,
+            ContentResolver.createSqlQueryBundle(selection, selectionArgs, sortOrder),
+            /* cancellationSignal= */ null);
+      }
       return provider.query(uri, projection, selection, selectionArgs, sortOrder);
     } else {
       return null;
@@ -342,6 +350,14 @@ public class ShadowContentResolver {
       CancellationSignal cancellationSignal) {
     ContentProvider provider = getProvider(uri, getContext());
     if (provider != null) {
+      if (RuntimeEnvironment.getApiLevel() >= O) {
+        // As the framework does; a DocumentsProvider answers no other form.
+        return provider.query(
+            uri,
+            projection,
+            ContentResolver.createSqlQueryBundle(selection, selectionArgs, sortOrder),
+            cancellationSignal);
+      }
       return provider.query(
           uri, projection, selection, selectionArgs, sortOrder, cancellationSignal);
     } else {

@@ -14,6 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.Manifest;
 import android.accounts.Account;
 import android.annotation.SuppressLint;
 import android.app.Application;
@@ -41,6 +42,8 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsProvider;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.Iterables;
@@ -1324,6 +1327,61 @@ public class ShadowContentResolverTest {
 
     ShadowContentResolver.setSyncAdapterTypes(syncAdapterTypes);
     assertThat(ContentResolver.getSyncAdapterTypes()).isEqualTo(syncAdapterTypes);
+  }
+
+  @Test
+  @Config(minSdk = O)
+  public void query_documentsProvider() {
+    ProviderInfo info = new ProviderInfo();
+    info.authority = "documents";
+    info.exported = true;
+    info.grantUriPermissions = true;
+    info.readPermission = Manifest.permission.MANAGE_DOCUMENTS;
+    info.writePermission = Manifest.permission.MANAGE_DOCUMENTS;
+    Robolectric.buildContentProvider(TestDocumentsProvider.class).create(info);
+    Uri uri = DocumentsContract.buildChildDocumentsUri("documents", "folder");
+
+    try (Cursor cursor = contentResolver.query(uri, null, null, null, "order")) {
+      assertThat(cursor.moveToFirst()).isTrue();
+      assertThat(cursor.getString(0)).isEqualTo("folder sorted by order");
+    }
+    try (Cursor cursor = contentResolver.query(uri, null, null, null, "order", null)) {
+      assertThat(cursor.moveToFirst()).isTrue();
+      assertThat(cursor.getString(0)).isEqualTo("folder sorted by order");
+    }
+  }
+
+  /** Answers a folder's children with one that names the folder and the sort order. */
+  public static class TestDocumentsProvider extends DocumentsProvider {
+    @Override
+    public boolean onCreate() {
+      return true;
+    }
+
+    @Override
+    public Cursor queryRoots(String[] projection) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Cursor queryDocument(String documentId, String[] projection) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Cursor queryChildDocuments(
+        String parentDocumentId, String[] projection, String sortOrder) {
+      MatrixCursor cursor =
+          new MatrixCursor(new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID});
+      cursor.addRow(new Object[] {parentDocumentId + " sorted by " + sortOrder});
+      return cursor;
+    }
+
+    @Override
+    public ParcelFileDescriptor openDocument(
+        String documentId, String mode, CancellationSignal signal) {
+      throw new UnsupportedOperationException();
+    }
   }
 
   private static class TestContentObserver extends ContentObserver {
