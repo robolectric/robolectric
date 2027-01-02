@@ -40,6 +40,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorSpace;
 import android.graphics.ColorSpace.Named;
+import android.graphics.Gainmap;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Picture;
 import android.hardware.HardwareBuffer;
@@ -1952,6 +1954,24 @@ public class ShadowNativeBitmapTest {
   public void noGainmap_returnsNull() {
     Bitmap bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
     assertThat(bitmap.getGainmap()).isNull();
+  }
+
+  @org.robolectric.annotation.Config(minSdk = UPSIDE_DOWN_CAKE)
+  @Test
+  public void createBitmap_withMatrix_keepsGainmap() {
+    Bitmap source = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888);
+    Gainmap gainmap = new Gainmap(Bitmap.createBitmap(100, 50, Bitmap.Config.ALPHA_8));
+    gainmap.setRatioMax(2, 3, 4);
+    source.setGainmap(gainmap);
+    Matrix matrix = new Matrix();
+    matrix.postRotate(90);
+
+    Bitmap bitmap = Bitmap.createBitmap(source, 0, 0, 200, 100, matrix, true);
+
+    Gainmap newGainmap = bitmap.getGainmap();
+    assertThat(newGainmap.getRatioMax()).isEqualTo(new float[] {2, 3, 4});
+    assertThat(newGainmap.getGainmapContents().getWidth()).isEqualTo(50);
+    assertThat(newGainmap.getGainmapContents().getHeight()).isEqualTo(100);
   }
 
   @Test

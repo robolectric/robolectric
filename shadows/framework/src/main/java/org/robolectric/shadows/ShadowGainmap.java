@@ -30,6 +30,20 @@ public class ShadowGainmap {
   }
 
   @Implementation
+  protected static long nCreateCopy(long sourcePtr) {
+    NativeGainmap source = getNativeGainmap(sourcePtr);
+    NativeGainmap copy = new NativeGainmap();
+    copy.ratioMin = source.ratioMin.clone();
+    copy.ratioMax = source.ratioMax.clone();
+    copy.gamma = source.gamma.clone();
+    copy.epsilonSdr = source.epsilonSdr.clone();
+    copy.epsilonHdr = source.epsilonHdr.clone();
+    copy.displayRatioSdr = source.displayRatioSdr;
+    copy.displayRatioHdr = source.displayRatioHdr;
+    return nativeObjectRegistry.register(copy);
+  }
+
+  @Implementation
   protected static void nSetBitmap(long ptr, Bitmap bitmap) {
     getNativeGainmap(ptr).bitmap = bitmap;
   }
