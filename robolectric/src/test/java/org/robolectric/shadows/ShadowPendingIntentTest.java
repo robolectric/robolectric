@@ -366,6 +366,62 @@ public class ShadowPendingIntentTest {
   }
 
   @Test
+  public void getActivities_calledAgainWithSameIntents_shouldKeepAllIntents() {
+    Intent[] intents = {new Intent("first"), new Intent("last")};
+    PendingIntent pendingIntent = PendingIntent.getActivities(context, 99, intents, 0);
+
+    assertThat(PendingIntent.getActivities(context, 99, intents, 0))
+        .isSameInstanceAs(pendingIntent);
+    assertThat(shadowOf(pendingIntent).getSavedIntents()).hasLength(2);
+
+    assertThat(PendingIntent.getActivities(context, 99, intents, FLAG_UPDATE_CURRENT))
+        .isSameInstanceAs(pendingIntent);
+    Intent[] savedIntents = shadowOf(pendingIntent).getSavedIntents();
+    assertThat(savedIntents).hasLength(2);
+    assertThat(savedIntents[0].getAction()).isEqualTo("first");
+    assertThat(savedIntents[1].getAction()).isEqualTo("last");
+  }
+
+  @Test
+  public void getActivities_withFlagUpdateCurrent_shouldReplaceAllIntents() {
+    Intent[] intents = {new Intent("first"), new Intent("last").putExtra("whatever", 5)};
+    PendingIntent pendingIntent = PendingIntent.getActivities(context, 99, intents, 0);
+    Intent[] updatedIntents = {
+      new Intent("other"), new Intent("second"), new Intent("last").putExtra("whatever", 77)
+    };
+
+    // Absent FLAG_UPDATE_CURRENT, the saved Intents should not change.
+    assertThat(PendingIntent.getActivities(context, 99, updatedIntents, 0))
+        .isSameInstanceAs(pendingIntent);
+    assertThat(shadowOf(pendingIntent).getSavedIntents()).hasLength(2);
+
+    int hashCode = pendingIntent.hashCode();
+    assertThat(PendingIntent.getActivities(context, 99, updatedIntents, FLAG_UPDATE_CURRENT))
+        .isSameInstanceAs(pendingIntent);
+    assertThat(pendingIntent.hashCode()).isEqualTo(hashCode);
+    Intent[] savedIntents = shadowOf(pendingIntent).getSavedIntents();
+    assertThat(savedIntents).hasLength(3);
+    assertThat(savedIntents[0].getAction()).isEqualTo("other");
+    assertThat(savedIntents[1].getAction()).isEqualTo("second");
+    assertThat(savedIntents[2].getAction()).isEqualTo("last");
+    assertThat(savedIntents[2].getIntExtra("whatever", -1)).isEqualTo(77);
+  }
+
+  @Test
+  public void getActivities_withFlagUpdateCurrent_shouldReplaceSingleIntentOfGetActivity() {
+    PendingIntent pendingIntent = PendingIntent.getActivity(context, 99, new Intent("last"), 0);
+
+    Intent[] intents = {new Intent("first"), new Intent("last")};
+    assertThat(PendingIntent.getActivities(context, 99, intents, FLAG_UPDATE_CURRENT))
+        .isSameInstanceAs(pendingIntent);
+
+    Intent[] savedIntents = shadowOf(pendingIntent).getSavedIntents();
+    assertThat(savedIntents).hasLength(2);
+    assertThat(savedIntents[0].getAction()).isEqualTo("first");
+    assertThat(savedIntents[1].getAction()).isEqualTo("last");
+  }
+
+  @Test
   public void updateImmutablePendingIntent_clearsExtrasWhenReplacementHasNone()
       throws CanceledException {
     AtomicReference<Intent> received = new AtomicReference<>();
